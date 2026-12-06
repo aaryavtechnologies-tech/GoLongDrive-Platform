@@ -55,6 +55,12 @@ class SocketService {
   static Stream<Map<String, dynamic>> get onRideCancelled =>
       _rideCancelledController.stream;
 
+  /// Emits when customer selects Cash payment after city ride ends
+  static final StreamController<Map<String, dynamic>> _cityPaymentModeController =
+      StreamController.broadcast();
+  static Stream<Map<String, dynamic>> get onCityPaymentModeSelected =>
+      _cityPaymentModeController.stream;
+
   // ── Reconnect state ──────────────────────────────────────────────────────────
   static bool _intentionalDisconnect = false;
   static int _reconnectDelaySeconds = 2;
@@ -176,6 +182,13 @@ class SocketService {
         _rideCancelledController.add(Map<String, dynamic>.from(data));
       }
     });
+
+    _socket!.on('city:payment_mode_selected', (data) {
+      debugPrint('📥 city:payment_mode_selected: $data');
+      if (data is Map) {
+        _cityPaymentModeController.add(Map<String, dynamic>.from(data));
+      }
+    });
     } finally {
       _isInitializing = false;
     }
@@ -207,6 +220,7 @@ class SocketService {
   static void emitDriverLocation({
     required String bookingId,
     String? customerId,
+    String? driverId,
     required double latitude,
     required double longitude,
     double heading = 0,
@@ -216,10 +230,28 @@ class SocketService {
       _socket!.emit('driver:location_update', {
         'bookingId': bookingId,
         'customerId': customerId,
+        if (driverId != null) 'driverId': driverId,
         'latitude': latitude,
         'longitude': longitude,
         'heading': heading,
         'speed': speed,
+      });
+    }
+  }
+
+  /// Update idle driver coordinates when online so nearby users see them on the map
+  static void emitIdleLocation({
+    required String driverId,
+    required double latitude,
+    required double longitude,
+    double heading = 0,
+  }) {
+    if (_socket != null && _socket!.connected) {
+      _socket!.emit('driver:update_location', {
+        'driverId': driverId,
+        'latitude': latitude,
+        'longitude': longitude,
+        'heading': heading,
       });
     }
   }

@@ -290,7 +290,7 @@ class _HomeScreenState extends State<HomeScreen>
     Navigator.of(context).pushNamed(AppRoutes.myRides);
   }
 
-  void _searchCars() {
+  void _searchCars({bool closeSheet = false}) {
     if (_fromLatLng == null || _toLatLng == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -305,7 +305,9 @@ class _HomeScreenState extends State<HomeScreen>
       );
       return;
     }
-    Navigator.of(context).pop(); // Close bottom sheet
+    if (closeSheet) {
+      Navigator.of(context).pop(); // Close bottom sheet
+    }
     Navigator.of(context).pushNamed(
       '/search-results',
       arguments: {
@@ -607,7 +609,7 @@ class _HomeScreenState extends State<HomeScreen>
 
                     PrimaryButton(
                       label: 'Search Cars',
-                      onPressed: hasBothLocations ? _searchCars : null,
+                      onPressed: hasBothLocations ? () => _searchCars(closeSheet: true) : null,
                     ),
                   ],
                 ),
@@ -820,6 +822,15 @@ class _HomeScreenState extends State<HomeScreen>
 
     return GestureDetector(
       onTap: () {
+        final isCityRide = _activeBooking!['isShortRide'] == true ||
+            _activeBooking!['tripType'] == 'City Ride' ||
+            _activeBooking!['bookingType'] == 'local';
+        if (isCityRide) {
+          Navigator.of(context)
+              .pushNamed(AppRoutes.cityRide)
+              .then((_) => _fetchRecentBookings());
+          return;
+        }
         final bId = _activeBooking!['bookingId'] ?? _activeBooking!['_id'];
         if (isSearching) {
           Navigator.of(context).pushNamed('/driver-assigned', arguments: {
@@ -1160,7 +1171,7 @@ class _HomeScreenState extends State<HomeScreen>
         // Outstation (Active)
         Expanded(
           child: Container(
-            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
             decoration: BoxDecoration(
               color: AppColors.primaryYellow,
               borderRadius: BorderRadius.circular(16),
@@ -1176,21 +1187,59 @@ class _HomeScreenState extends State<HomeScreen>
               mainAxisAlignment: MainAxisAlignment.center,
               children: const [
                 Icon(Icons.directions_car_rounded,
-                    size: 18, color: AppColors.textPrimary),
-                SizedBox(width: 6),
-                Text(
-                  'Outstation',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.textPrimary,
+                    size: 16, color: AppColors.textPrimary),
+                SizedBox(width: 4),
+                Flexible(
+                  child: Text(
+                    'Outstation',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textPrimary,
+                    ),
                   ),
                 ),
               ],
             ),
           ),
         ),
-        const SizedBox(width: 10),
+        const SizedBox(width: 8),
+        // City Ride (Short Distance)
+        Expanded(
+          child: GestureDetector(
+            onTap: () => Navigator.of(context)
+                .pushNamed(AppRoutes.cityRide)
+                .then((_) => _fetchRecentBookings()),
+            child: Container(
+              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
+              decoration: BoxDecoration(
+                color: Colors.black,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: const [
+                  Icon(Icons.electric_rickshaw_rounded,
+                      size: 16, color: AppColors.primaryYellow),
+                  SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      'City Ride',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
         // Tour Packages
         Expanded(
           child: GestureDetector(
@@ -1202,7 +1251,7 @@ class _HomeScreenState extends State<HomeScreen>
               );
             },
             child: Container(
-              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
               decoration: BoxDecoration(
                 color: AppColors.inputBackground,
                 borderRadius: BorderRadius.circular(16),
@@ -1212,14 +1261,17 @@ class _HomeScreenState extends State<HomeScreen>
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Icon(Icons.landscape_rounded,
-                      size: 18, color: colors.textSecondary),
-                  const SizedBox(width: 6),
-                  Text(
-                    'Tours',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: colors.textPrimary,
+                      size: 16, color: colors.textSecondary),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      'Tours',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: colors.textPrimary,
+                      ),
                     ),
                   ),
                 ],
@@ -1227,13 +1279,13 @@ class _HomeScreenState extends State<HomeScreen>
             ),
           ),
         ),
-        const SizedBox(width: 10),
+        const SizedBox(width: 8),
         // My Bookings
         Expanded(
           child: GestureDetector(
             onTap: _openMyRides,
             child: Container(
-              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
               decoration: BoxDecoration(
                 color: AppColors.inputBackground,
                 borderRadius: BorderRadius.circular(16),
@@ -1243,14 +1295,17 @@ class _HomeScreenState extends State<HomeScreen>
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Icon(Icons.receipt_long_rounded,
-                      size: 18, color: colors.textSecondary),
-                  const SizedBox(width: 6),
-                  Text(
-                    'My Rides',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: colors.textPrimary,
+                      size: 16, color: colors.textSecondary),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      'My Rides',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: colors.textPrimary,
+                      ),
                     ),
                   ),
                 ],

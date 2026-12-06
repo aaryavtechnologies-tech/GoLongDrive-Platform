@@ -4,12 +4,28 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:project/core/services/city_ride_service.dart';
 import 'package:project/core/theme/app_theme.dart';
-import 'package:project/screens/city_ride/city_ride_screen.dart';
 import 'package:project/screens/city_ride/city_ride_entry.dart';
+import 'package:project/screens/city_ride/city_ride_screen.dart';
 import 'package:project/routes/app_routes.dart';
 
 void main() {
+  test('fallback city fares preserve Auto and Car fare tiers', () {
+    final options = CityRideService.fallbackVehicleOptions(4);
+
+    expect(options.map((option) => option.id).toList(),
+        ['Auto', 'Hatchback', 'Sedan', 'SUV']);
+    expect(options.map((option) => option.fare).toList(), [65, 92, 110, 146]);
+    expect(options.map((option) => option.advanceAmount).toSet(), {0});
+  });
+
+  test('fallback city fares respect minimum fares on short trips', () {
+    final options = CityRideService.fallbackVehicleOptions(0.1);
+
+    expect(options.map((option) => option.fare).toList(), [35, 60, 80, 110]);
+  });
+
   setUpAll(() async {
     final loader = FontLoader('Inter')
       ..addFont(rootBundle.load('assets/fonts/Inter-Regular.ttf'));
@@ -33,6 +49,14 @@ void main() {
         home: const CityRideScreen()));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('City ride layout fits compact screens with larger text',
+      (tester) async {
+    await open(tester, dark: true, width: 320, scale: 1.3);
+
+    expect(find.text('Short Distance City Ride'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   Future<void> tap(WidgetTester tester, String label) async {
     await tester.pump();

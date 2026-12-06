@@ -98,6 +98,13 @@ const driverSchema = new mongoose.Schema(
       default: AVAILABILITY_STATUS.AVAILABLE,
     },
 
+    currentLocation: {
+      lat: { type: Number, default: null },
+      lng: { type: Number, default: null },
+      heading: { type: Number, default: 0 },
+      updatedAt: { type: Date, default: null },
+    },
+
     // ── Financial / Wallet / Payout fields ────────────────────────────────────
     walletBalance: {
       type: Number,

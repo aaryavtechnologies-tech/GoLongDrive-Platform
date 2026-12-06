@@ -74,6 +74,16 @@ class UserSocketService {
   static Stream<Map<String, dynamic>> get onRideCancelled =>
       _rideCancelledCtrl.stream;
 
+  static final StreamController<Map<String, dynamic>> _cityDriverRejectedCtrl =
+      StreamController.broadcast();
+  static Stream<Map<String, dynamic>> get onCityDriverRejected =>
+      _cityDriverRejectedCtrl.stream;
+
+  static final StreamController<Map<String, dynamic>> _cityDriverAssignedCtrl =
+      StreamController.broadcast();
+  static Stream<Map<String, dynamic>> get onCityDriverAssigned =>
+      _cityDriverAssignedCtrl.stream;
+
   // ── Public API ─────────────────────────────────────────────────────────────
 
   static bool get isConnected => _socket?.connected ?? false;
@@ -192,6 +202,22 @@ class UserSocketService {
       debugPrint('📥 booking:cancelled: $data');
       if (data is Map) {
         _rideCancelledCtrl.add(Map<String, dynamic>.from(data));
+      }
+    });
+
+    _socket!.on('city:driver_rejected', (data) {
+      debugPrint('📥 city:driver_rejected: $data');
+      if (data is Map) {
+        _cityDriverRejectedCtrl.add(Map<String, dynamic>.from(data));
+      }
+    });
+
+    _socket!.on('city:driver_assigned', (data) {
+      debugPrint('📥 city:driver_assigned: $data');
+      if (data is Map) {
+        final mapped = Map<String, dynamic>.from(data);
+        _cityDriverAssignedCtrl.add(mapped);
+        _driverAssignedCtrl.add(mapped);
       }
     });
   }

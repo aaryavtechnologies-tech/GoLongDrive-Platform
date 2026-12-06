@@ -1,10 +1,13 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../app/theme.dart';
+import '../../core/data/auth_service.dart';
 import '../../core/data/socket_service.dart';
 import '../../core/utils/maps_launcher_util.dart';
+import '../../core/widgets/ride_route_map.dart';
 import 'city_ride_model.dart';
 import 'city_rides_service.dart';
 
@@ -21,29 +24,153 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
   String _enteredPin = '';
   String? _pinError;
   bool _isVerifyingPin = false;
+  bool _actionLoading = false;
 
-  /// Subscription to city:request socket events for real-time ride delivery
   StreamSubscription<Map<String, dynamic>>? _cityRideSocketSub;
+  StreamSubscription<Map<String, dynamic>>? _cancelSub;
+  StreamSubscription<Map<String, dynamic>>? _paymentSub;
+  StreamSubscription<Map<String, dynamic>>? _completeSub;
+  StreamSubscription<Map<String, dynamic>>? _paymentModeSub;
+  StreamSubscription<Position>? _gpsSub;
+  Timer? _syncTimer;
+  DateTime? _lastGpsEmit;
 
   @override
   void initState() {
     super.initState();
-    // Force a live fetch every time this screen opens (bypasses the _initialized guard)
     _service.forceRefresh();
-    // Ensure socket is connected and listen for city:request events in real-time
+    _service.activeRide.addListener(_onActiveRideChanged);
     SocketService.init().then((_) {
       _cityRideSocketSub = SocketService.onCityRideRequest.listen((booking) {
         if (!mounted) return;
-        // forceAccept:true — backend already classified this as a city ride
         _service.ingestSocketRequest(booking, forceAccept: true);
         HapticFeedback.mediumImpact();
       });
+
+      _cancelSub = SocketService.onRideCancelled.listen((data) {
+        final active = _service.activeRide.value;
+        if (!mounted || active == null) return;
+        final incId = (data['bookingId'] ?? data['_id'])?.toString();
+        if (incId == null || incId == active.id || incId == active.bookingId) {
+          _service.simulateRiderCancel(
+            reason: data['reason']?.toString() ?? 'Passenger cancelled the ride.',
+            fee: 0,
+          );
+        }
+      });
+
+      _paymentSub = SocketService.onPaymentReceived.listen((data) {
+        final active = _service.activeRide.value;
+        if (!mounted || active == null) return;
+        final incId = (data['bookingId'] ?? data['_id'])?.toString();
+        if (incId == null || incId == active.id || incId == active.bookingId) {
+          _service.markCompletedFromSocket(paymentMethod: 'Online');
+        }
+      });
+
+      _completeSub = SocketService.onRideCompleted.listen((data) {
+        final active = _service.activeRide.value;
+        if (!mounted || active == null) return;
+        final incId = (data['bookingId'] ?? data['_id'])?.toString();
+        if (incId == null || incId == active.id || incId == active.bookingId) {
+          _service.markCompletedFromSocket(
+            paymentMethod: data['paymentMethod']?.toString(),
+          );
+        }
+      });
+
+      _paymentModeSub = SocketService.onCityPaymentModeSelected.listen((data) {
+        final active = _service.activeRide.value;
+        if (!mounted || active == null) return;
+        final incId = (data['bookingId'] ?? data['_id'])?.toString();
+        if (incId == null || incId == active.id || incId == active.bookingId) {
+          _service.updatePaymentModeFromSocket(
+            data['paymentMethod']?.toString() ?? 'Cash',
+          );
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  'Passenger selected ${data['paymentMethod'] ?? 'Cash'} payment',
+                ),
+                backgroundColor: AppColors.gold,
+              ),
+            );
+          }
+        }
+      });
     });
+    _onActiveRideChanged();
+  }
+
+  void _onActiveRideChanged() {
+    final active = _service.activeRide.value;
+    if (active != null &&
+        active.status != CityRideStatus.completed &&
+        active.status != CityRideStatus.cancelled) {
+      SocketService.joinRide(active.id);
+      if (active.bookingId.isNotEmpty) SocketService.joinRide(active.bookingId);
+      _startGpsStream(active);
+      _syncTimer ??= Timer.periodic(const Duration(seconds: 5), (_) {
+        _service.refreshCurrentActiveCityRide();
+      });
+    } else {
+      _stopGpsStream();
+      _syncTimer?.cancel();
+      _syncTimer = null;
+    }
+  }
+
+  Future<void> _startGpsStream(CityRideRequest ride) async {
+    if (_gpsSub != null) return;
+    try {
+      final perm = await Geolocator.checkPermission();
+      if (perm != LocationPermission.always && perm != LocationPermission.whileInUse) {
+        return;
+      }
+      final driverId = await AuthService.getUserId();
+      _gpsSub = Geolocator.getPositionStream(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          distanceFilter: 15,
+        ),
+      ).listen((pos) {
+        final now = DateTime.now();
+        if (_lastGpsEmit != null &&
+            now.difference(_lastGpsEmit!).inSeconds < 4) {
+          return;
+        }
+        _lastGpsEmit = now;
+        final current = _service.activeRide.value;
+        if (current == null) return;
+        SocketService.emitDriverLocation(
+          bookingId: current.bookingId.isNotEmpty ? current.bookingId : current.id,
+          customerId: current.customerId,
+          driverId: driverId,
+          latitude: pos.latitude,
+          longitude: pos.longitude,
+          heading: pos.heading,
+          speed: pos.speed,
+        );
+      });
+    } catch (_) {}
+  }
+
+  void _stopGpsStream() {
+    _gpsSub?.cancel();
+    _gpsSub = null;
   }
 
   @override
   void dispose() {
+    _service.activeRide.removeListener(_onActiveRideChanged);
     _cityRideSocketSub?.cancel();
+    _cancelSub?.cancel();
+    _paymentSub?.cancel();
+    _completeSub?.cancel();
+    _paymentModeSub?.cancel();
+    _stopGpsStream();
+    _syncTimer?.cancel();
     super.dispose();
   }
 
@@ -620,29 +747,15 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
               color: AppColors.textPrimary),
         ),
         actions: [
-          // Simulate Rider Cancel menu button for testing
           if (activeRide.status == CityRideStatus.accepted ||
               activeRide.status == CityRideStatus.arrived)
-            PopupMenuButton<String>(
-              icon: const Icon(Icons.more_vert_rounded),
-              onSelected: (val) {
-                if (val == 'cancel_sim') {
-                  _service.simulateRiderCancel();
-                }
-              },
-              itemBuilder: (context) => [
-                const PopupMenuItem(
-                  value: 'cancel_sim',
-                  child: Row(
-                    children: [
-                      Icon(Icons.cancel_outlined,
-                          color: AppColors.error, size: 20),
-                      SizedBox(width: 8),
-                      Text('Simulate Rider Cancel'),
-                    ],
-                  ),
-                ),
-              ],
+            TextButton.icon(
+              onPressed: () => _showDriverCancelSheet(activeRide),
+              icon: const Icon(Icons.cancel_outlined, color: AppColors.error, size: 18),
+              label: const Text(
+                'Cancel',
+                style: TextStyle(color: AppColors.error, fontWeight: FontWeight.w700),
+              ),
             ),
         ],
       ),
@@ -656,7 +769,7 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     _buildActiveStatusBanner(activeRide),
-                    const SizedBox(height: 18),
+                    const SizedBox(height: 14),
 
                     // Cancelled State UI
                     if (activeRide.status == CityRideStatus.cancelled)
@@ -666,6 +779,14 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
                       _buildCompletedStateUI(activeRide)
                     // Active Ride Stages
                     else ...[
+                      // Real Google Maps Route View
+                      RideRouteMap(
+                        ride: activeRide.toRide(),
+                        height: 185,
+                        borderRadius: 20,
+                        showDriverLocation: true,
+                      ),
+                      const SizedBox(height: 16),
                       _buildRiderCard(activeRide),
                       const SizedBox(height: 16),
                       _buildRouteCard(activeRide),
@@ -682,6 +803,10 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
                       // Step 3: Ongoing Ride
                       if (activeRide.status == CityRideStatus.inProgress)
                         _buildOngoingRideSection(activeRide),
+
+                      // Step 4: Awaiting Payment (Cash or Online)
+                      if (activeRide.status == CityRideStatus.awaitingPayment)
+                        _buildAwaitingPaymentSection(activeRide),
                     ],
                   ],
                 ),
@@ -702,6 +827,7 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
       CityRideStatus.accepted => 'Heading to Pickup',
       CityRideStatus.arrived => 'Arrived at Pickup',
       CityRideStatus.inProgress => 'Trip in Progress',
+      CityRideStatus.awaitingPayment => 'Collect Payment',
       CityRideStatus.completed => 'Trip Completed',
       CityRideStatus.cancelled => 'Trip Cancelled',
     };
@@ -724,13 +850,19 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
         bg = Colors.amber.withValues(alpha: 0.15);
         fg = Colors.amber.shade800;
         icon = Icons.pin_drop_rounded;
-        text = 'At Pickup · Verify 4-digit PIN to start trip';
+        text = 'At Pickup · Verify 4-digit OTP to start trip';
         break;
       case CityRideStatus.inProgress:
         bg = AppColors.success.withValues(alpha: 0.12);
         fg = AppColors.success;
         icon = Icons.directions_car_rounded;
         text = 'Ongoing Ride · Navigating to destination';
+        break;
+      case CityRideStatus.awaitingPayment:
+        bg = Colors.amber.withValues(alpha: 0.15);
+        fg = Colors.amber.shade900;
+        icon = Icons.payments_rounded;
+        text = 'Trip Ended · Waiting for Cash or Online payment';
         break;
       case CityRideStatus.completed:
         bg = AppColors.success.withValues(alpha: 0.12);
@@ -1578,14 +1710,165 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
     );
   }
 
+  Widget _buildAwaitingPaymentSection(CityRideRequest ride) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: Colors.amber.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Colors.amber.withValues(alpha: 0.5)),
+      ),
+      child: Column(
+        children: [
+          const Icon(Icons.payments_rounded, color: Colors.amber, size: 36),
+          const SizedBox(height: 10),
+          Text(
+            'Collect ₹${ride.estimatedFare.toStringAsFixed(0)}',
+            style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            ride.paymentMethod.toLowerCase() == 'online'
+                ? 'Waiting for passenger to pay online via Razorpay (or collect cash below).'
+                : 'Passenger selected Cash payment. Tap below once you receive ₹${ride.estimatedFare.toStringAsFixed(0)}.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showDriverCancelSheet(CityRideRequest ride) {
+    final reasons = [
+      'Unable to contact the passenger.',
+      'Passenger is not available at pickup location.',
+      'Passenger requested cancellation.',
+      'Incorrect pickup location.',
+      'Vehicle issue.',
+      'Emergency or personal reason.',
+      'Other.',
+    ];
+    String selected = reasons.first;
+    final customCtrl = TextEditingController();
+    bool submitting = false;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => Padding(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            16,
+            20,
+            MediaQuery.of(ctx).viewInsets.bottom + 24,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Cancel City Ride',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 10),
+                for (final r in reasons)
+                  RadioListTile<String>(
+                    value: r,
+                    groupValue: selected,
+                    activeColor: AppColors.gold,
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(r, style: const TextStyle(fontSize: 13)),
+                    onChanged: (v) {
+                      if (v != null) setModalState(() => selected = v);
+                    },
+                  ),
+                if (selected == 'Other.')
+                  TextField(
+                    controller: customCtrl,
+                    decoration: const InputDecoration(
+                      hintText: 'Enter cancellation details...',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: const Text('Keep Ride'),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: FilledButton(
+                        onPressed: submitting
+                            ? null
+                            : () async {
+                                setModalState(() => submitting = true);
+                                final ok = await _service.cancelActiveRide(
+                                  selected,
+                                  details: selected == 'Other.'
+                                      ? customCtrl.text.trim()
+                                      : null,
+                                );
+                                if (!mounted) return;
+                                if (ctx.mounted) Navigator.pop(ctx);
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(ok
+                                        ? 'City ride cancelled.'
+                                        : 'Failed to cancel ride.'),
+                                  ),
+                                );
+                              },
+                        style: FilledButton.styleFrom(backgroundColor: AppColors.error),
+                        child: submitting
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 2, color: Colors.white),
+                              )
+                            : const Text('Confirm Cancel'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _getBottomButton(CityRideRequest ride) {
     switch (ride.status) {
       case CityRideStatus.accepted:
         return FilledButton(
-          onPressed: () {
-            HapticFeedback.mediumImpact();
-            _service.markArrivedAtPickup();
-          },
+          onPressed: _actionLoading
+              ? null
+              : () async {
+                  HapticFeedback.mediumImpact();
+                  setState(() => _actionLoading = true);
+                  final ok = await _service.markArrivedAtPickup();
+                  if (!mounted) return;
+                  setState(() => _actionLoading = false);
+                  if (!ok) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Could not mark arrived. Retry.')),
+                    );
+                  }
+                },
           style: FilledButton.styleFrom(
             backgroundColor: AppColors.gold,
             foregroundColor: Colors.white,
@@ -1608,7 +1891,7 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
                     _verifyAndStartTrip(ride);
                   } else {
                     setState(() {
-                      _pinError = 'Please enter all 4 digits of the PIN';
+                      _pinError = 'Please enter all 4 digits of the OTP';
                     });
                   }
                 },
@@ -1629,29 +1912,32 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
                   ),
                 )
               : const Text(
-                  'Verify PIN & Start Ride',
+                  'Verify OTP & Start Ride',
                   style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
                 ),
         );
 
       case CityRideStatus.inProgress:
         return FilledButton(
-          onPressed: () async {
-            HapticFeedback.heavyImpact();
-            final completed = await _service.completeCurrentRide();
-            if (completed == null && mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  backgroundColor: AppColors.error,
-                  content: Text(
-                    'Could not complete this ride. Check your connection and try again.',
-                  ),
-                ),
-              );
-            }
-          },
+          onPressed: _actionLoading
+              ? null
+              : () async {
+                  HapticFeedback.heavyImpact();
+                  setState(() => _actionLoading = true);
+                  final ok = await _service.endCurrentRide();
+                  if (!mounted) return;
+                  setState(() => _actionLoading = false);
+                  if (!ok) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        backgroundColor: AppColors.error,
+                        content: Text('Could not end ride. Check connection.'),
+                      ),
+                    );
+                  }
+                },
           style: FilledButton.styleFrom(
-            backgroundColor: AppColors.success,
+            backgroundColor: AppColors.gold,
             foregroundColor: Colors.white,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(16),
@@ -1660,11 +1946,53 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
           child: const Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(Icons.check_circle_rounded, size: 20),
+              Icon(Icons.flag_rounded, size: 20),
               SizedBox(width: 8),
               Text(
-                'Complete Ride',
+                'End Ride & Collect Payment',
                 style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+              ),
+            ],
+          ),
+        );
+
+      case CityRideStatus.awaitingPayment:
+        return FilledButton(
+          onPressed: _actionLoading
+              ? null
+              : () async {
+                  HapticFeedback.heavyImpact();
+                  setState(() => _actionLoading = true);
+                  final completed =
+                      await _service.completeCurrentRide(cashCollected: true);
+                  if (!mounted) return;
+                  setState(() => _actionLoading = false);
+                  if (completed == null) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        backgroundColor: AppColors.error,
+                        content: Text(
+                          'Could not complete this ride. Check your connection and try again.',
+                        ),
+                      ),
+                    );
+                  }
+                },
+          style: FilledButton.styleFrom(
+            backgroundColor: AppColors.success,
+            foregroundColor: Colors.white,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(Icons.payments_rounded, size: 20),
+              const SizedBox(width: 8),
+              Text(
+                'Cash Collected (₹${ride.estimatedFare.toStringAsFixed(0)}) · Complete',
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
               ),
             ],
           ),

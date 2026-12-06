@@ -34,6 +34,7 @@ const createBooking = asyncHandler(async (req, res) => {
   const newBooking = await Booking.create({
     bookingId: bookingIdStr,
     customer: customerId,
+    bookingType: bookingData.bookingType || 'long_distance',
     ...bookingData,
     baseFare: fareDetails.baseFare,
     distanceCharge: fareDetails.distanceCharge,

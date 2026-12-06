@@ -1,6 +1,6 @@
 # City rides — frontend handoff
 
-Open **Home → Book a city ride**. The rider flow is intentionally driven by sample data, but every backend-visible state now has a finished UI:
+Open **Home → Book a city ride**. The rider screen is connected to the city-ride API and socket events, with UI for:
 
 1. pickup and destination selection;
 2. Mini / Sedan / XL selection;
@@ -15,7 +15,7 @@ The driver app includes the matching request feed, accept/ignore actions, naviga
 
 ## Backend connection points
 
-Replace the rider screen's preview transitions with the existing authenticated booking and socket layers:
+The rider implementation uses the authenticated booking and socket layers for:
 
 - create city booking: send pickup/drop coordinates, vehicle type, payment method and `bookingType: local`;
 - matching: map `Searching Driver` to the searching UI;
@@ -26,6 +26,12 @@ Replace the rider screen's preview transitions with the existing authenticated b
 - live values: replace sample map, route, fare, ETA, PIN and receipt identifiers.
 
 Driver integration is concentrated in `lib/features/city_rides/city_rides_service.dart`. Rider state rendering is in `lib/screens/city_ride/city_ride_screen.dart`; its `_Step` values are the UI mapping targets for API responses and socket events.
+
+## Rider route and service availability
+
+The rider city-ride screen requests road geometry from `POST /maps/route` independently of the city-ride fare endpoint, then draws the returned polyline and fits the map to the full route. If `POST /city-rides/estimate` is unavailable, the screen keeps the map route visible, shows approximate Auto/Car fare tiers, and labels those fares as estimates. If `GET /city-rides/nearby-drivers` returns 404, the screen shows that live driver availability is unavailable and pauses automatic retries until the rider manually refreshes.
+
+Deploy the backend city-ride router under `/api/v1/city-rides` to restore live fares, nearby drivers, and booking. The client fallback does not replace those backend booking endpoints.
 
 ## Frontend validation
 

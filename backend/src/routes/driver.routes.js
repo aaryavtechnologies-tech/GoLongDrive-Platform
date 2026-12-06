@@ -22,6 +22,7 @@ const {
   uploadDocument,
   submitRegistration,
   getVehicleTypes,
+  updateLocation,
 } = require('../controllers/driver.controller');
 
 const { authenticate } = require('../middleware/auth.middleware');
@@ -311,5 +312,7 @@ router.post('/upload-document', isDriver, uploadDocumentMiddleware, uploadDocume
  *       - bearerAuth: []
  */
 router.post('/submit-registration', isDriver, submitRegistration);
+router.patch('/location', isDriver, updateLocation);
+router.post('/location', isDriver, updateLocation);
 
 module.exports = router;

@@ -55,17 +55,49 @@ const initSocket = (httpServer) => {
       }
     });
 
+    // ── Driver idle/online GPS location update ───────────────────────────────
+    socket.on('driver:update_location', async (data) => {
+      const { driverId, latitude, longitude, heading } = data || {};
+      if (!driverId || latitude == null || longitude == null) return;
+      try {
+        const Driver = require('../models/Driver.model');
+        await Driver.findByIdAndUpdate(driverId, {
+          currentLocation: {
+            lat: Number(latitude),
+            lng: Number(longitude),
+            heading: Number(heading) || 0,
+            updatedAt: new Date(),
+          },
+        });
+      } catch (err) {
+        logger.warn(`driver:update_location DB error: ${err.message}`);
+      }
+    });
+
     // ── Real-time Driver GPS Broadcast ───────────────────────────────────────
     socket.on('driver:location_update', (data) => {
-      const { bookingId, customerId, latitude, longitude, heading, speed } = data || {};
+      const { bookingId, customerId, driverId, latitude, longitude, heading, speed } = data || {};
       const payload = {
         bookingId,
+        driverId,
         latitude,
         longitude,
         heading: heading || 0,
         speed: speed || 0,
         timestamp: Date.now(),
       };
+
+      if (driverId && latitude != null && longitude != null) {
+        const Driver = require('../models/Driver.model');
+        Driver.findByIdAndUpdate(driverId, {
+          currentLocation: {
+            lat: Number(latitude),
+            lng: Number(longitude),
+            heading: Number(heading) || 0,
+            updatedAt: new Date(),
+          },
+        }).catch(() => {});
+      }
 
       if (customerId) {
         const custSockId = customerSockets.get(customerId.toString());

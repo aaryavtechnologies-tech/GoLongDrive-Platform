@@ -22,6 +22,7 @@ class CityRidesService {
     _initialized = true;
     await _loadCompletedRides();
     await _loadLiveCompletedRides();
+    await refreshCurrentActiveCityRide();
     // Always do a live fetch on first init — do NOT fall back to demo data here;
     // refreshIncomingRequests() will show empty list if authenticated with no rides.
     await refreshIncomingRequests();
@@ -29,7 +30,41 @@ class CityRidesService {
 
   /// Bypass the initialized guard and force a fresh fetch from the server.
   Future<void> forceRefresh() async {
+    await refreshCurrentActiveCityRide();
     await refreshIncomingRequests();
+  }
+
+  /// Check if the driver already has an active city ride on the backend
+  Future<void> refreshCurrentActiveCityRide() async {
+    try {
+      final token = await AuthService.getToken();
+      if (token == null || token.isEmpty) return;
+
+      final response = await ApiService.get('/driver/bookings/rides/current');
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+        final rawRide = decoded['data']?['ride'];
+        if (rawRide is Map<String, dynamic> && _isCityRide(rawRide)) {
+          final parsed = CityRideRequest.fromApiJson(rawRide);
+          if (parsed.id.isNotEmpty &&
+              parsed.status != CityRideStatus.completed &&
+              parsed.status != CityRideStatus.cancelled) {
+            activeRide.value = parsed;
+            return;
+          }
+        }
+        // If current active ride became null (e.g. completed/cancelled remotely)
+        if (rawRide == null &&
+            activeRide.value != null &&
+            !activeRide.value!.isDemo &&
+            activeRide.value!.status != CityRideStatus.completed &&
+            activeRide.value!.status != CityRideStatus.cancelled) {
+          activeRide.value = null;
+        }
+      }
+    } catch (e) {
+      debugPrint('Could not fetch current city ride: $e');
+    }
   }
 
   /// Adds a socket-delivered city request to the feed.
@@ -259,13 +294,25 @@ class CityRidesService {
     return true;
   }
 
-  void markArrivedAtPickup() {
+  Future<bool> markArrivedAtPickup() async {
     final current = activeRide.value;
-    if (current == null) return;
+    if (current == null) return false;
+    try {
+      if (!current.isDemo) {
+        final res = await ApiService.post('/driver/bookings/rides/${current.id}/arrive');
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          return false;
+        }
+      }
+    } catch (e) {
+      debugPrint('Backend arrive error: $e');
+      return false;
+    }
     activeRide.value = current.copyWith(status: CityRideStatus.arrived);
+    return true;
   }
 
-  Future<bool> verifyPinAndStartRide(String pin) async {
+  Future<bool> verifyPinAndStartRide(String pin, {double? lat, double? lng}) async {
     final current = activeRide.value;
     if (current == null) return false;
 
@@ -277,7 +324,11 @@ class CityRidesService {
       if (!current.isDemo) {
         final response = await ApiService.post(
           '/driver/bookings/rides/${current.id}/start',
-          body: {'otp': pin.trim()},
+          body: {
+            'otp': pin.trim(),
+            'startLat': lat ?? current.pickupLat,
+            'startLng': lng ?? current.pickupLng,
+          },
         );
         if (response.statusCode < 200 || response.statusCode >= 300) {
           return false;
@@ -292,12 +343,40 @@ class CityRidesService {
     return true;
   }
 
-  Future<CityRideRequest?> completeCurrentRide() async {
+  Future<bool> endCurrentRide() async {
+    final current = activeRide.value;
+    if (current == null) return false;
+
+    try {
+      if (!current.isDemo) {
+        final response = await ApiService.post(
+          '/driver/bookings/rides/${current.id}/end',
+          body: {
+            'actualDistance': current.tripDistanceKm > 0 ? current.tripDistanceKm : 2.0,
+            'actualDuration': current.tripDurationMin > 0 ? current.tripDurationMin : 10,
+            'finalFare': current.estimatedFare.round(),
+          },
+        );
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+          return false;
+        }
+      }
+    } catch (e) {
+      debugPrint('Backend end ride error: $e');
+      return false;
+    }
+
+    activeRide.value = current.copyWith(status: CityRideStatus.awaitingPayment);
+    return true;
+  }
+
+  Future<CityRideRequest?> completeCurrentRide({bool cashCollected = true}) async {
     final current = activeRide.value;
     if (current == null) return null;
 
     final completed = current.copyWith(
       status: CityRideStatus.completed,
+      paymentMethod: cashCollected ? 'Cash' : current.paymentMethod,
       completedAt: DateTime.now(),
     );
 
@@ -306,6 +385,7 @@ class CityRidesService {
       if (!current.isDemo) {
         final response = await ApiService.post(
           '/driver/bookings/rides/${current.id}/complete',
+          body: {'cashCollected': cashCollected},
         );
         if (response.statusCode < 200 || response.statusCode >= 300) {
           return null;
@@ -324,6 +404,53 @@ class CityRidesService {
 
     activeRide.value = completed;
     return completed;
+  }
+
+  Future<void> markCompletedFromSocket({String? paymentMethod}) async {
+    final current = activeRide.value;
+    if (current == null || current.status == CityRideStatus.completed) return;
+
+    final completed = current.copyWith(
+      status: CityRideStatus.completed,
+      paymentMethod: paymentMethod ?? 'Online',
+      completedAt: DateTime.now(),
+    );
+    final history = List<CityRideRequest>.from(completedRides.value)
+      ..removeWhere((r) => r.id == completed.id)
+      ..insert(0, completed);
+    completedRides.value = history;
+    await _saveCompletedRides();
+    activeRide.value = completed;
+  }
+
+  void updatePaymentModeFromSocket(String method) {
+    final current = activeRide.value;
+    if (current == null) return;
+    activeRide.value = current.copyWith(paymentMethod: method);
+  }
+
+  Future<bool> cancelActiveRide(String reason, {String? details}) async {
+    final current = activeRide.value;
+    if (current == null) return false;
+    try {
+      if (!current.isDemo) {
+        final res = await ApiService.post(
+          '/driver/bookings/rides/${current.id}/cancel',
+          body: {
+            'reason': reason,
+            if (details != null && details.trim().isNotEmpty) 'details': details.trim(),
+          },
+        );
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          return false;
+        }
+      }
+    } catch (e) {
+      debugPrint('Backend cancel city ride error: $e');
+      return false;
+    }
+    activeRide.value = null;
+    return true;
   }
 
   Future<void> simulateRiderCancel({

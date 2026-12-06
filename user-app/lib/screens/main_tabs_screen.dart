@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../core/theme/app_colors.dart';
 import 'home/home_screen.dart';
+import 'city_ride/city_ride_screen.dart';
 import 'rides/my_rides_screen.dart';
 import 'packages/packages_screen.dart';
 import 'profile/profile_screen.dart';
@@ -24,6 +25,7 @@ class _MainTabsScreenState extends State<MainTabsScreen>
 
   final List<Widget> _screens = const [
     HomeScreen(),
+    CityRideScreen(showBackButton: false),
     MyRidesScreen(),
     PackagesScreen(),
     ProfileScreen(),
@@ -133,6 +135,11 @@ class _Modern2026FloatingNavBar extends StatelessWidget {
       activeIcon: Icons.home_rounded,
     ),
     _NavItem(
+      label: 'City Ride',
+      icon: Icons.electric_rickshaw_outlined,
+      activeIcon: Icons.electric_rickshaw_rounded,
+    ),
+    _NavItem(
       label: 'Bookings',
       icon: Icons.receipt_long_outlined,
       activeIcon: Icons.receipt_long_rounded,
@@ -156,7 +163,7 @@ class _Modern2026FloatingNavBar extends StatelessWidget {
       bottom: true,
       minimum: const EdgeInsets.only(bottom: 12),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 18),
+        padding: const EdgeInsets.symmetric(horizontal: 12),
         child: Container(
           height: 64,
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
@@ -226,7 +233,7 @@ class _ModernTabButton extends StatelessWidget {
         duration: const Duration(milliseconds: 250),
         curve: Curves.fastOutSlowIn,
         padding: EdgeInsets.symmetric(
-          horizontal: isSelected ? 16 : 14,
+          horizontal: isSelected ? 12 : 9,
           vertical: 9,
         ),
         decoration: BoxDecoration(

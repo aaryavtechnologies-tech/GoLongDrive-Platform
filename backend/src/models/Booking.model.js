@@ -95,11 +95,33 @@ const bookingSchema = new mongoose.Schema(
     actualDistance: { type: Number, default: 0 }, // in KM
     actualDuration: { type: Number, default: 0 }, // in Minutes
 
-    // ── Long-Distance Booking Enhancements ───────────────────────────────────
+    // ── Long-Distance & City Ride Enhancements ────────────────────────────────
     bookingType: {
       type: String,
-      enum: ['local', 'long_distance', 'tour_package'],
+      enum: ['local', 'city_ride', 'long_distance', 'tour_package'],
       default: 'local',
+    },
+    isShortRide: {
+      type: Boolean,
+      default: false,
+    },
+    rideOtp: {
+      type: String,
+    },
+    targetDriver: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Driver',
+      default: null,
+    },
+    rejectedDrivers: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'Driver',
+      },
+    ],
+    estimatedDuration: {
+      type: Number,
+      default: 0, // in minutes
     },
     tourPackage: {
       type: mongoose.Schema.Types.ObjectId,

@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import '../../app/theme.dart';
 import '../../core/config/env_config.dart';
 import '../../core/data/api_service.dart';
+import '../../core/data/auth_service.dart';
 import '../../core/data/socket_service.dart';
 import '../../core/widgets/error_state.dart';
 import '../../core/widgets/card_decoration.dart';
@@ -43,6 +45,8 @@ class _DashboardScreenState extends State<DashboardScreen>
   List<dynamic> _recentTxns = [];
 
   StreamSubscription<Map<String, dynamic>>? _rideRequestSub;
+  StreamSubscription<Map<String, dynamic>>? _cityRideRequestSub;
+  Timer? _locationHeartbeatTimer;
 
   /// Booking IDs this driver has already declined — suppress re-broadcasts
   final Set<String> _declinedBookingIds = {};
@@ -130,11 +134,78 @@ class _DashboardScreenState extends State<DashboardScreen>
         }
       });
     });
+
+    _cityRideRequestSub = SocketService.onCityRideRequest.listen((booking) {
+      if (!mounted) return;
+      _cityRidesService.ingestSocketRequest(booking, forceAccept: true);
+      final fare = booking['estimatedFare'] ?? booking['finalFare'] ?? '';
+      final pickup = booking['pickupAddress'] ?? 'Nearby pickup';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 6),
+          backgroundColor: AppColors.gold,
+          content: Text(
+            'New City Ride Request (₹$fare): $pickup',
+            style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
+          ),
+          action: SnackBarAction(
+            label: 'VIEW',
+            textColor: Colors.black,
+            onPressed: () => context.push('/city-rides'),
+          ),
+        ),
+      );
+    });
+  }
+
+  void _syncIdleLocationHeartbeat() {
+    _locationHeartbeatTimer?.cancel();
+    _locationHeartbeatTimer = null;
+    if (!_online) return;
+
+    _pushDriverLocationOnce();
+    _locationHeartbeatTimer = Timer.periodic(
+      const Duration(seconds: 15),
+      (_) => _pushDriverLocationOnce(),
+    );
+  }
+
+  Future<void> _pushDriverLocationOnce() async {
+    if (!_online) return;
+    try {
+      final perm = await Geolocator.checkPermission();
+      if (perm != LocationPermission.always &&
+          perm != LocationPermission.whileInUse) {
+        return;
+      }
+      final pos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 6),
+        ),
+      );
+      final driverId = await AuthService.getUserId();
+      if (driverId != null) {
+        SocketService.emitIdleLocation(
+          driverId: driverId,
+          latitude: pos.latitude,
+          longitude: pos.longitude,
+          heading: pos.heading,
+        );
+      }
+      await ApiService.patch('/driver/location', body: {
+        'lat': pos.latitude,
+        'lng': pos.longitude,
+        'heading': pos.heading,
+      });
+    } catch (_) {}
   }
 
   @override
   void dispose() {
     _rideRequestSub?.cancel();
+    _cityRideRequestSub?.cancel();
+    _locationHeartbeatTimer?.cancel();
     _cityRidesService.incomingRequests
         .removeListener(_onCityRideRequestsChanged);
     _cityRideAlertController.dispose();
@@ -169,6 +240,7 @@ class _DashboardScreenState extends State<DashboardScreen>
             }
             _online = d['onlineStatus'] == 'online';
           });
+          _syncIdleLocationHeartbeat();
         }
       } catch (e) {
         debugPrint('Dashboard Profile Error: $e');
@@ -239,6 +311,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       final res = await ApiService.patch('/driver/bookings/status',
           body: {'onlineStatus': val ? 'online' : 'offline'});
       if (res.statusCode != 200) throw Exception();
+      _syncIdleLocationHeartbeat();
     } catch (e) {
       setState(() => _online = original);
       if (mounted) {
@@ -403,7 +476,10 @@ class _DashboardScreenState extends State<DashboardScreen>
                 InkWell(
                   onTap: () {
                     if (_ongoingRide != null) {
-                      context.push('/rides/current');
+                      final isCity = _ongoingRide!['isShortRide'] == true ||
+                          _ongoingRide!['tripType'] == 'City Ride' ||
+                          _ongoingRide!['bookingType'] == 'local';
+                      context.push(isCity ? '/city-rides' : '/rides/current');
                     } else {
                       context.push('/rides/details',
                           extra: {'rideId': _nextRide!['_id'], 'ride': _nextRide});

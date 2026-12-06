@@ -1,8 +1,11 @@
+import '../../core/models/ride.dart';
+
 enum CityRideStatus {
   pending,
   accepted,
   arrived,
   inProgress,
+  awaitingPayment,
   completed,
   cancelled,
 }
@@ -10,6 +13,8 @@ enum CityRideStatus {
 class CityRideRequest {
   final String id;
   final String bookingId;
+  final String? customerId;
+  final String vehicleType;
   final String riderName;
   final double riderRating;
   final int riderRidesCount;
@@ -43,6 +48,8 @@ class CityRideRequest {
   CityRideRequest({
     required this.id,
     required this.bookingId,
+    this.customerId,
+    this.vehicleType = 'Sedan',
     required this.riderName,
     required this.riderRating,
     required this.riderRidesCount,
@@ -70,6 +77,7 @@ class CityRideRequest {
 
   CityRideRequest copyWith({
     CityRideStatus? status,
+    String? paymentMethod,
     String? cancellationReason,
     double? cancellationFee,
     DateTime? completedAt,
@@ -77,6 +85,8 @@ class CityRideRequest {
     return CityRideRequest(
       id: id,
       bookingId: bookingId,
+      customerId: customerId,
+      vehicleType: vehicleType,
       riderName: riderName,
       riderRating: riderRating,
       riderRidesCount: riderRidesCount,
@@ -93,13 +103,45 @@ class CityRideRequest {
       tripDistanceKm: tripDistanceKm,
       tripDurationMin: tripDurationMin,
       estimatedFare: estimatedFare,
-      paymentMethod: paymentMethod,
+      paymentMethod: paymentMethod ?? this.paymentMethod,
       ridePin: ridePin,
       createdAt: createdAt,
       status: status ?? this.status,
       cancellationReason: cancellationReason ?? this.cancellationReason,
       cancellationFee: cancellationFee ?? this.cancellationFee,
       completedAt: completedAt ?? this.completedAt,
+    );
+  }
+
+  Ride toRide() {
+    return Ride(
+      id: bookingId.isNotEmpty ? bookingId : id,
+      customerId: customerId,
+      status: switch (status) {
+        CityRideStatus.pending => RideStatus.available,
+        CityRideStatus.accepted || CityRideStatus.arrived => RideStatus.upcoming,
+        CityRideStatus.inProgress || CityRideStatus.awaitingPayment => RideStatus.ongoing,
+        CityRideStatus.completed => RideStatus.completed,
+        CityRideStatus.cancelled => RideStatus.cancelled,
+      },
+      pickupAddress: pickupAddress,
+      dropAddress: dropAddress,
+      customerName: riderName,
+      customerPhone: riderPhone,
+      customerRating: riderRating,
+      fare: estimatedFare,
+      estimatedFare: estimatedFare,
+      finalFare: estimatedFare,
+      distanceKm: tripDistanceKm,
+      durationMin: tripDurationMin,
+      dateTime: createdAt,
+      vehicleModel: vehicleType,
+      vehicleNumber: '',
+      paymentMethod: paymentMethod,
+      pickupLat: pickupLat,
+      pickupLng: pickupLng,
+      dropLat: dropLat,
+      dropLng: dropLng,
     );
   }
 
@@ -193,10 +235,12 @@ class CityRideRequest {
       'driver arriving' ||
       'driver_arriving' =>
         CityRideStatus.accepted,
+      'driver arrived' || 'driver_arrived' => CityRideStatus.arrived,
       'trip started' ||
       'trip_started' ||
       'in_progress' =>
         CityRideStatus.inProgress,
+      'awaiting payment' || 'awaitingpayment' => CityRideStatus.awaitingPayment,
       'trip completed' || 'trip_completed' => CityRideStatus.completed,
       String value when value.contains('cancel') => CityRideStatus.cancelled,
       _ => CityRideStatus.pending,
@@ -205,6 +249,10 @@ class CityRideRequest {
     return CityRideRequest(
       id: (json['_id'] ?? json['id'] ?? '').toString(),
       bookingId: (json['bookingId'] ?? json['_id'] ?? '').toString(),
+      customerId: customerMap != null
+          ? customerMap['_id']?.toString()
+          : json['customer']?.toString(),
+      vehicleType: (json['vehicleType'] ?? 'Sedan').toString(),
       riderName:
           (customerMap?['fullName'] ?? json['riderName'] ?? 'Rider').toString(),
       riderRating: number(customerMap?['rating'] ?? json['riderRating'], 4.8),

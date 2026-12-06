@@ -33,6 +33,7 @@ const systemRoutes = require('./system.routes');
 
 const mapsRoutes = require('./maps.routes');
 const ridesRoutes = require('./rides.routes');
+const cityRideRoutes = require('./cityRide.routes');
 const tourPackageRoutes = require('./tourPackage.routes');
 const publicRoutes = require('./public.routes');
 const adminDeletionRoutes = require('./admin.deletion.routes');
@@ -49,6 +50,7 @@ router.use(apiLogger);
 // ── Route mounting ────────────────────────────────────────────────────────────
 router.use('/maps',     mapsRoutes);
 router.use('/rides',    ridesRoutes);
+router.use('/city-rides', cityRideRoutes);
 router.use('/admin',    adminRoutes);
 router.use('/admin/bookings', adminBookingRoutes);
 router.use('/customer', customerRoutes);

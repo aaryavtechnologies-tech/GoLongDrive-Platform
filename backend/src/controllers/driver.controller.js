@@ -355,8 +355,51 @@ const submitRegistration = asyncHandler(async (req, res) => {
  * @access  Public
  */
 const getVehicleTypes = asyncHandler(async (req, res) => {
-  const vehicleTypes = await VehicleType.find({ isActive: true }).select('name category iconUrl');
+  const vehicleTypes = await VehicleType.find({ isActive: true }).select('name category iconUrl').lean();
+  const hasAuto = vehicleTypes.some((v) => v.name.toLowerCase().includes('auto'));
+  if (!hasAuto) {
+    vehicleTypes.unshift({
+      _id: 'auto-default',
+      name: 'Auto',
+      category: 'Auto',
+      iconUrl: null,
+    });
+  }
   return sendSuccess(res, 200, 'Vehicle types fetched successfully', { vehicleTypes });
+});
+
+// ── Update Driver Live GPS Location ───────────────────────────────────────────
+
+/**
+ * @route   PATCH /api/driver/location
+ * @route   POST /api/driver/location
+ * @access  Private (driver)
+ */
+const updateLocation = asyncHandler(async (req, res) => {
+  const { lat, lng, latitude, longitude, heading } = req.body;
+  const resolvedLat = lat ?? latitude;
+  const resolvedLng = lng ?? longitude;
+
+  if (resolvedLat === undefined || resolvedLng === undefined) {
+    throw ApiError.badRequest('lat and lng are required');
+  }
+
+  const driver = await Driver.findByIdAndUpdate(
+    req.user._id,
+    {
+      $set: {
+        currentLocation: {
+          lat: Number(resolvedLat),
+          lng: Number(resolvedLng),
+          heading: Number(heading) || 0,
+          updatedAt: new Date(),
+        },
+      },
+    },
+    { new: true }
+  ).select('currentLocation onlineStatus availabilityStatus');
+
+  return sendSuccess(res, 200, 'Location updated', { currentLocation: driver?.currentLocation });
 });
 
 module.exports = {
@@ -373,4 +416,5 @@ module.exports = {
   uploadDocument: uploadDocumentHandler,
   submitRegistration,
   getVehicleTypes,
+  updateLocation,
 };

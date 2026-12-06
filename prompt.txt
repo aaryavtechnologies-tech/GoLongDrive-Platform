@@ -1,0 +1,7 @@
+okey so now i want a new feature in the user app and the driver app that like a real time short distance ride booking same like the repido or uber but do not delete or remove the current booking system where user can book the car for the  long rides
+
+so now create a new tab or section in the user app where they can book the short distance ridefor in city rides and also they can enter the near by pickup point and drop point and then on the map view the show thnearest available drivers and then user can select the driver and the driver will get the notification and then the driver can accept or reject the ridand same process from the driver side and also show the route view in the map and give the option to select the car or auto with fare in the app and they can book the ride wihout any
+advance payment like repido or uber booking system and also used the OTP System for to comfirm the rides from the user and drive and also after the ride ends user can pay to tdriver in cash or online like repido or uber
+
+
+okey so for this make the backend routes and system and then the user and driver app so make that and also do not delete the booking system and long ride booking system it should be same as before but add this new feature in the app and feature should work as same as before booking system should work as same as before now it is ing okey so make that and send me the all the changes one by one and first check the booking system and long ride booking system and make sure it is working properlybooking system old

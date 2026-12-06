@@ -108,7 +108,7 @@ const acceptRide = asyncHandler(async (req, res) => {
 
     // Notify the customer in real time that a driver has been assigned
     if (updatedBooking.customer) {
-      const driverDoc = await Driver.findById(driverId).select('fullName phoneNumber profileImage vehicle');
+      const driverDoc = await Driver.findById(driverId).select('fullName phoneNumber profileImage vehicle currentLocation');
       if (driverDoc) {
         await notifyCustomerDriverAssigned(updatedBooking.customer, updatedBooking, driverDoc);
       }
@@ -195,7 +195,7 @@ const arriveRide = asyncHandler(async (req, res) => {
       bookingId: booking.bookingId,
       _id: booking._id,
       message: 'Your driver has arrived at the pickup location!',
-      ridePin: booking.customer?.ridePin || '',
+      ridePin: booking.rideOtp || booking.customer?.ridePin || '',
     };
     if (booking.customer) {
       const custId = booking.customer._id || booking.customer;
@@ -231,11 +231,12 @@ const startRide = asyncHandler(async (req, res) => {
     throw ApiError.badRequest(`Cannot start trip. Current status is ${booking.rideStatus}`);
   }
 
-  // Validate OTP against customer's ridePin
+  // Validate OTP against booking.rideOtp (city rides) or customer's ridePin
   if (!inputPin) {
     throw ApiError.badRequest('OTP (Ride PIN) is required to start the trip');
   }
-  if (booking.customer && booking.customer.ridePin && booking.customer.ridePin !== inputPin) {
+  const expectedOtp = booking.rideOtp || booking.customer?.ridePin;
+  if (expectedOtp && expectedOtp !== String(inputPin).trim()) {
     throw ApiError.badRequest('Invalid OTP. Please check with the passenger.');
   }
 
@@ -354,10 +355,40 @@ const completeRide = asyncHandler(async (req, res) => {
     throw ApiError.badRequest(`Cannot complete trip. Current status is ${booking.rideStatus}`);
   }
 
-  // Check if payment is completed online via Razorpay
-  const payment = await Payment.findOne({ booking: booking._id, paymentStatus: 'Paid' });
+  const isCityOrShortRide = Boolean(
+    booking.isShortRide ||
+    booking.bookingType === 'local' ||
+    booking.bookingType === 'city_ride' ||
+    booking.tripType === 'City Ride'
+  );
+
+  // Check if payment is completed online via Razorpay OR cash collected for short/city rides
+  let payment = await Payment.findOne({ booking: booking._id, paymentStatus: 'Paid' });
   if (!payment) {
-    throw ApiError.badRequest('Payment has not been completed by the customer yet. Please wait for the passenger to complete payment via Razorpay.');
+    if (isCityOrShortRide && (cashCollected === true || cashCollected === 'true')) {
+      const fare = booking.finalFare > 0 ? booking.finalFare : booking.estimatedFare;
+      payment = await Payment.create({
+        paymentId: `PAY-CASH-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`,
+        booking: booking._id,
+        customer: booking.customer?._id || booking.customer,
+        amount: fare,
+        paymentMethod: 'Cash',
+        paymentStatus: 'Paid',
+        gatewayName: 'Cash',
+        paymentDate: new Date(),
+        notes: 'Cash collected directly by driver after city ride',
+      });
+      booking.paymentMethod = 'Cash';
+      booking.paymentStatus = 'Paid';
+    } else {
+      throw ApiError.badRequest(
+        isCityOrShortRide
+          ? 'Payment has not been completed yet. Collect cash or wait for passenger to pay online.'
+          : 'Payment has not been completed by the customer yet. Please wait for the passenger to complete payment via Razorpay.'
+      );
+    }
+  } else {
+    booking.paymentStatus = 'Paid';
   }
 
   booking.rideStatus = RIDE_STATUS.TRIP_COMPLETED;
@@ -499,6 +530,8 @@ const getAvailableRides = asyncHandler(async (req, res) => {
   const rides = await Booking.find({ 
     rideStatus: RIDE_STATUS.SEARCHING_DRIVER, 
     bookingType: { $ne: 'tour_package' },
+    rejectedDrivers: { $ne: driverId },
+    $or: [{ targetDriver: null }, { targetDriver: { $exists: false } }, { targetDriver: driverId }],
     createdAt: { $gte: twentyFourHoursAgo }
   })
     .sort({ createdAt: -1 })

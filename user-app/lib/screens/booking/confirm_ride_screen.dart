@@ -63,8 +63,11 @@ class _ConfirmRideScreenState extends State<ConfirmRideScreen> {
 
       final fromParts = _parseAddress(from);
       final toParts = _parseAddress(to);
+      final dynamic fromLatLng = widget.bookingArgs['fromLatLng'];
+      final dynamic toLatLng = widget.bookingArgs['toLatLng'];
 
       final payload = {
+        'bookingType': 'long_distance',
         'pickupAddress': from,
         'pickupCity': fromParts['city'],
         'pickupState': fromParts['state'],
@@ -73,6 +76,10 @@ class _ConfirmRideScreenState extends State<ConfirmRideScreen> {
         'dropCity': toParts['city'],
         'dropState': toParts['state'],
         'dropPincode': toParts['pincode'],
+        if (fromLatLng != null) 'pickupLat': fromLatLng.latitude,
+        if (fromLatLng != null) 'pickupLng': fromLatLng.longitude,
+        if (toLatLng != null) 'destinationLat': toLatLng.latitude,
+        if (toLatLng != null) 'destinationLng': toLatLng.longitude,
         'distance': distance,
         'tripType': 'One Way',
         'pickupDate': dateString,

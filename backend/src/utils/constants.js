@@ -38,6 +38,7 @@ const TRIP_TYPES = Object.freeze({
   MULTI_DAY_RENTAL: 'Multi-Day Rental',
   CUSTOM_TOUR: 'Custom Tour Package',
   TOUR_PACKAGE: 'Tour Package',
+  CITY_RIDE: 'City Ride',
 });
 
 const RIDE_STATUS = Object.freeze({

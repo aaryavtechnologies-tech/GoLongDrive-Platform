@@ -12,8 +12,16 @@ const assignmentTimers = new Map();
 // Normalise vehicle type strings so "Toyota Innova", "Innova Crysta", "innova"
 // all map to the same canonical key. This fixes the silent zero-driver query bug.
 const VEHICLE_TYPE_MAP = {
-  // Sedan variants
+  // Auto / Rickshaw variants
+  auto: 'Auto',
+  'auto rickshaw': 'Auto',
+  autorickshaw: 'Auto',
+  rickshaw: 'Auto',
+  'three wheeler': 'Auto',
+  // Sedan / Car variants
+  car: 'Sedan',
   sedan: 'Sedan',
+  'city sedan': 'Sedan',
   swift: 'Sedan',
   dzire: 'Sedan',
   'honda city': 'Sedan',
@@ -21,6 +29,7 @@ const VEHICLE_TYPE_MAP = {
   verna: 'Sedan',
   // SUV variants
   suv: 'SUV',
+  'city xl': 'SUV',
   creta: 'SUV',
   brezza: 'SUV',
   'scorpio n': 'SUV',
@@ -40,8 +49,10 @@ const VEHICLE_TYPE_MAP = {
   bmw: 'Luxury',
   mercedes: 'Luxury',
   audi: 'Luxury',
-  // Hatchback
+  // Hatchback / Mini variants
   hatchback: 'Hatchback',
+  mini: 'Hatchback',
+  'city mini': 'Hatchback',
   wagonr: 'Hatchback',
   'wagon r': 'Hatchback',
   alto: 'Hatchback',
@@ -153,24 +164,34 @@ const emitBookingEvent = (event, data, socketId = null) => {
 const notifyCustomerDriverAssigned = async (customerId, booking, driver) => {
   try {
     const customerSocketId = getCustomerSocket(customerId._id ? customerId._id : customerId);
+    const payload = {
+      bookingId: booking.bookingId,
+      _id: booking._id,
+      rideStatus: booking.rideStatus,
+      rideOtp: booking.rideOtp || '',
+      isShortRide: !!booking.isShortRide,
+      driver: {
+        id: driver._id,
+        fullName: driver.fullName,
+        phoneNumber: driver.phoneNumber,
+        profileImage: driver.profileImage,
+        vehicle: driver.vehicle,
+        rating: driver.rating || null,
+        currentLocation: driver.currentLocation || null,
+      },
+    };
+    const io = getIO();
     if (customerSocketId) {
-      const io = getIO();
-      io.to(customerSocketId).emit('booking:driver_assigned', {
-        bookingId: booking.bookingId,
-        rideStatus: booking.rideStatus,
-        driver: {
-          id: driver._id,
-          fullName: driver.fullName,
-          phoneNumber: driver.phoneNumber,
-          profileImage: driver.profileImage,
-          vehicle: driver.vehicle,
-          rating: driver.rating || null,
-        },
-      });
+      io.to(customerSocketId).emit('booking:driver_assigned', payload);
+      if (booking.isShortRide || booking.bookingType === 'local' || booking.bookingType === 'city_ride') {
+        io.to(customerSocketId).emit('city:driver_assigned', payload);
+      }
       console.log(`📲  Notified customer ${customerId} — driver assigned: ${driver.fullName}`);
     } else {
       console.log(`⚠️  Customer ${customerId} not connected via socket — they will poll`);
     }
+    io.to(`ride:${booking.bookingId}`).emit('booking:driver_assigned', payload);
+    io.to(`ride:${booking._id}`).emit('booking:driver_assigned', payload);
   } catch (error) {
     console.error('Customer notify error:', error);
   }
@@ -207,23 +228,65 @@ const notifyOtherDriversRideTaken = (driverIds, winnerDriverId, bookingIdStr) =>
 const handleDriverRejection = async (bookingId, driverId, reason) => {
   try {
     const Driver = require('../models/Driver.model');
+    const { RIDE_STATUS, AVAILABILITY_STATUS } = require('../utils/constants');
     const isObjectId = /^[a-fA-F0-9]{24}$/.test(bookingId);
     const b = await Booking.findOne(isObjectId ? { _id: bookingId } : { bookingId });
-    if (!b || b.rideStatus !== require('../utils/constants').RIDE_STATUS.DRIVER_ASSIGNED) return;
+    if (!b) return;
+
+    // Record rejection to avoid re-showing to this driver
+    await Booking.findByIdAndUpdate(b._id, {
+      $addToSet: { rejectedDrivers: driverId },
+    });
+
+    const isTargeted = b.targetDriver && b.targetDriver.toString() === driverId.toString();
+
+    // Case 1: Driver rejected a broadcast / targeted SEARCHING_DRIVER request
+    if (b.rideStatus === RIDE_STATUS.SEARCHING_DRIVER) {
+      await addTimelineEntry(b._id, 'Driver Rejected Request', driverId, reason);
+
+      if (isTargeted) {
+        b.targetDriver = null;
+        await b.save();
+
+        // Notify customer immediately so they can pick another driver or broadcast
+        try {
+          const io = getIO();
+          const custSock = b.customer ? getCustomerSocket(b.customer) : null;
+          const rejPayload = {
+            bookingId: b.bookingId,
+            _id: b._id,
+            driverId: driverId.toString(),
+            reason: reason || 'Driver is unavailable right now',
+          };
+          if (custSock) {
+            io.to(custSock).emit('city:driver_rejected', rejPayload);
+          }
+          io.to(`ride:${b.bookingId}`).emit('city:driver_rejected', rejPayload);
+          io.to(`ride:${b._id}`).emit('city:driver_rejected', rejPayload);
+        } catch (err) {
+          console.error('city:driver_rejected emit error:', err.message);
+        }
+      }
+      return;
+    }
+
+    // Case 2: Driver rejected an assigned ride
+    if (b.rideStatus !== RIDE_STATUS.DRIVER_ASSIGNED) return;
     if (b.driver && b.driver.toString() !== driverId.toString()) return;
 
     // Unassign driver
     b.driver = null;
-    b.rideStatus = require('../utils/constants').RIDE_STATUS.SEARCHING_DRIVER;
+    b.targetDriver = null;
+    b.rideStatus = RIDE_STATUS.SEARCHING_DRIVER;
     await b.save();
 
     await addTimelineEntry(b._id, 'Driver Rejected', driverId, reason);
     emitBookingEvent('driver:rejected', { bookingId: b.bookingId, reason });
 
     // Free the driver
-    await Driver.findByIdAndUpdate(driverId, { availabilityStatus: require('../utils/constants').AVAILABILITY_STATUS.AVAILABLE });
+    await Driver.findByIdAndUpdate(driverId, { availabilityStatus: AVAILABILITY_STATUS.AVAILABLE });
 
-    // Try finding another driver via broadcast first, then fall back
+    // Try finding another driver via broadcast first
     await broadcastRideRequest(b._id);
   } catch (error) {
     console.error('Rejection handler error:', error);
@@ -252,38 +315,55 @@ const broadcastRideRequest = async (bookingId) => {
     // Normalise vehicle type from booking to compare fairly
     const normalised = normaliseVehicleType(booking.vehicleType);
 
-    // Fetch all approved + online + available drivers
-    const query = {
-      driverStatus: DRIVER_STATUS.APPROVED,
-      onlineStatus: ONLINE_STATUS.ONLINE,
-      availabilityStatus: AVAILABILITY_STATUS.AVAILABLE,
-    };
+    // Determine if this is a city/local ride — emit city:request, otherwise ride:request
+    const bookingTypeLower = (booking.bookingType || '').toLowerCase();
+    const tripTypeLower   = (booking.tripType   || '').toLowerCase();
+    const isCityRide = bookingTypeLower === 'local' || bookingTypeLower === 'city' || bookingTypeLower === 'city_ride' ||
+                       tripTypeLower    === 'local' || tripTypeLower    === 'city' || tripTypeLower === 'city ride' ||
+                       booking.isShortRide;
 
-    const allOnlineDrivers = await Driver.find(query);
+    const rejectedSet = new Set((booking.rejectedDrivers || []).map((id) => id.toString()));
 
-    // Filter by normalised vehicle type (flexible matching)
-    const availableDrivers = allOnlineDrivers.filter((d) => {
-      const dType = normaliseVehicleType(d.vehicle?.type);
-      return dType.toLowerCase() === normalised.toLowerCase();
-    });
+    let availableDrivers = [];
+
+    if (booking.targetDriver) {
+      const targeted = await Driver.findOne({
+        _id: booking.targetDriver,
+        driverStatus: DRIVER_STATUS.APPROVED,
+        onlineStatus: ONLINE_STATUS.ONLINE,
+        availabilityStatus: AVAILABILITY_STATUS.AVAILABLE,
+      });
+      if (targeted && !rejectedSet.has(targeted._id.toString())) {
+        availableDrivers = [targeted];
+      }
+    } else {
+      // Fetch all approved + online + available drivers
+      const query = {
+        driverStatus: DRIVER_STATUS.APPROVED,
+        onlineStatus: ONLINE_STATUS.ONLINE,
+        availabilityStatus: AVAILABILITY_STATUS.AVAILABLE,
+      };
+
+      const allOnlineDrivers = await Driver.find(query);
+
+      // Filter by normalised vehicle type (flexible matching) & exclude drivers who already rejected
+      availableDrivers = allOnlineDrivers.filter((d) => {
+        if (rejectedSet.has(d._id.toString())) return false;
+        const dType = normaliseVehicleType(d.vehicle?.type);
+        return dType.toLowerCase() === normalised.toLowerCase();
+      });
+    }
 
     if (availableDrivers.length === 0) {
       await addTimelineEntry(booking._id, 'Broadcast Pending', 'System',
-        `No online drivers found for vehicle type "${booking.vehicleType}" (normalised: "${normalised}"). Waiting for timeout to assign randomly.`);
+        `No online drivers found for vehicle type "${booking.vehicleType}" (normalised: "${normalised}").`);
     } else {
       await addTimelineEntry(booking._id, 'Ride Broadcasted', 'System',
-        `Broadcasted to ${availableDrivers.length} online drivers for type "${normalised}"`);
+        `Sent ride request to ${availableDrivers.length} online driver(s) for type "${normalised}"`);
       
       const io = getIO();
       // Store which drivers received this broadcast so we can notify them when taken
       const broadcastedDriverIds = [];
-
-      // Determine if this is a city/local ride — emit city:request, otherwise ride:request
-      const bookingTypeLower = (booking.bookingType || '').toLowerCase();
-      const tripTypeLower   = (booking.tripType   || '').toLowerCase();
-      const isCityRide = bookingTypeLower === 'local' || bookingTypeLower === 'city' ||
-                         tripTypeLower    === 'local' || tripTypeLower    === 'city' ||
-                         booking.isShortRide;
       const eventName = isCityRide ? 'city:request' : 'ride:request';
 
       availableDrivers.forEach((driver) => {
@@ -306,13 +386,30 @@ const broadcastRideRequest = async (bookingId) => {
       global._broadcastMap.set(booking._id.toString(), broadcastedDriverIds);
     }
 
-    // 1-Minute Timer — if no one accepts, fall back to random assign
+    // 1-Minute Timer — if no one accepts:
+    //  • For city rides: notify customer no driver accepted so they can pick another driver
+    //  • For long-distance rides: fall back to random assignment as before
     const timer = setTimeout(async () => {
       assignmentTimers.delete(booking._id.toString());
       const b = await Booking.findById(booking._id);
       if (b && b.rideStatus === RIDE_STATUS.SEARCHING_DRIVER) {
-        await addTimelineEntry(b._id, 'Broadcast Timeout', 'System', 'No driver accepted in 1 minute (or none available). Falling back to random assignment.');
-        randomFallbackAssign(b._id);
+        if (isCityRide) {
+          await addTimelineEntry(b._id, 'City Ride Timeout', 'System', 'No driver accepted within 1 minute.');
+          if (b.customer) {
+            const custSocketId = getCustomerSocket(b.customer);
+            if (custSocketId) {
+              const io = getIO();
+              io.to(custSocketId).emit('booking:no_driver', {
+                bookingId: b.bookingId,
+                _id: b._id,
+                message: 'Driver did not respond in time. Please select another driver or retry.',
+              });
+            }
+          }
+        } else {
+          await addTimelineEntry(b._id, 'Broadcast Timeout', 'System', 'No driver accepted in 1 minute (or none available). Falling back to random assignment.');
+          randomFallbackAssign(b._id);
+        }
       }
     }, 60000);
 
