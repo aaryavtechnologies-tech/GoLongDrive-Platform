@@ -64,7 +64,7 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
         if (!mounted || active == null) return;
         final incId = (data['bookingId'] ?? data['_id'])?.toString();
         if (incId == null || incId == active.id || incId == active.bookingId) {
-          _service.markCompletedFromSocket(paymentMethod: 'Online');
+          _service.markPaymentReceivedFromSocket();
         }
       });
 
@@ -1729,9 +1729,11 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
           ),
           const SizedBox(height: 6),
           Text(
-            ride.paymentMethod.toLowerCase() == 'online'
-                ? 'Waiting for passenger to pay online via Razorpay (or collect cash below).'
-                : 'Passenger selected Cash payment. Tap below once you receive ₹${ride.estimatedFare.toStringAsFixed(0)}.',
+            ride.paymentStatus.toLowerCase() == 'paid'
+                ? 'Razorpay payment received. Complete the ride below.'
+                : ride.paymentMethod.toLowerCase() == 'online'
+                    ? 'Waiting for passenger to pay online via Razorpay (or collect cash below).'
+                    : 'Passenger selected Cash payment. Tap below once you receive ₹${ride.estimatedFare.toStringAsFixed(0)}.',
             textAlign: TextAlign.center,
             style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
           ),
@@ -1963,8 +1965,10 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
               : () async {
                   HapticFeedback.heavyImpact();
                   setState(() => _actionLoading = true);
-                  final completed =
-                      await _service.completeCurrentRide(cashCollected: true);
+                  final completed = await _service.completeCurrentRide(
+                    cashCollected:
+                        ride.paymentStatus.toLowerCase() != 'paid',
+                  );
                   if (!mounted) return;
                   setState(() => _actionLoading = false);
                   if (completed == null) {
@@ -1991,7 +1995,9 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
               const Icon(Icons.payments_rounded, size: 20),
               const SizedBox(width: 8),
               Text(
-                'Cash Collected (₹${ride.estimatedFare.toStringAsFixed(0)}) · Complete',
+                ride.paymentStatus.toLowerCase() == 'paid'
+                    ? 'Payment Received · Complete Ride'
+                    : 'Cash Collected (₹${ride.estimatedFare.toStringAsFixed(0)}) · Complete',
                 style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
               ),
             ],

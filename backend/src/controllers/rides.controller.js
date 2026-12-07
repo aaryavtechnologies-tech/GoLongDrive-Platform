@@ -343,11 +343,33 @@ const initiateRidePayment = asyncHandler(async (req, res) => {
 
   const booking = await Booking.findOne(getBookingQuery(bookingId));
   if (!booking) throw ApiError.notFound('Booking not found');
+  if (booking.customer.toString() !== customerId.toString()) {
+    throw ApiError.forbidden('Access denied');
+  }
+
+  const isCityOrShortRide = Boolean(
+    booking.isShortRide ||
+    booking.bookingType === 'local' ||
+    booking.bookingType === 'city_ride' ||
+    booking.tripType === 'City Ride'
+  );
+  if (
+    isCityOrShortRide &&
+    booking.rideStatus !== RIDE_STATUS.AWAITING_PAYMENT
+  ) {
+    throw ApiError.badRequest('Payment can only be made after the city ride has ended');
+  }
+  if (isCityOrShortRide && booking.paymentStatus === 'Paid') {
+    throw ApiError.badRequest('Payment has already been received for this city ride');
+  }
 
   // Online (Razorpay) payment order creation
   const fareToPay = (booking.finalFare && Number(booking.finalFare) > 0)
     ? Number(booking.finalFare)
     : (Number(booking.estimatedFare) || 100);
+  if (isCityOrShortRide && fareToPay <= 0) {
+    throw ApiError.badRequest('The final ride fare is not available for payment');
+  }
 
   const { payment, orderDetails } = await paymentService.createPaymentOrder({
     bookingId: booking._id,

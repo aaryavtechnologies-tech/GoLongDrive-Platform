@@ -17,7 +17,8 @@
 - [ ] Emit canonical booking lifecycle socket events to both apps.
 - [ ] Include assigned driver and vehicle data in rider booking updates.
 - [ ] Expose driver arrival, contact relay/chat and SOS integration.
-- [ ] Confirm cancellation rules/fees and payment settlement behavior.
+- [x] Confirm payment settlement behavior: Razorpay marks a city ride as paid, then the driver completes the ride from the driver app.
+- [ ] Confirm cancellation rules/fees.
 - [ ] Accept rider ratings only after a completed booking.
 - [ ] Replace all demo values and run an end-to-end two-device test.
 

@@ -81,6 +81,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
   LatLng? _liveDriverLatLng;
   bool _isSubmitting = false;
   bool _cashSelectedAfterEnd = false;
+  bool _onlinePaymentReceived = false;
   bool _isProcessingOnlinePay = false;
   String? _paymentRecordId;
   String? _razorpayOrderId;
@@ -223,6 +224,8 @@ class _CityRideScreenState extends State<CityRideScreen> {
     _activeBooking = ride;
     _activeBookingId = ride['bookingId']?.toString();
     _activeMongoId = ride['_id']?.toString();
+    _onlinePaymentReceived =
+        (ride['paymentStatus'] ?? '').toString().toLowerCase() == 'paid';
 
     if (_activeBookingId != null) UserSocketService.joinRide(_activeBookingId!);
     if (_activeMongoId != null) UserSocketService.joinRide(_activeMongoId!);
@@ -915,6 +918,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
   Future<void> _payOnlineWithRazorpay() async {
     final id = _activeMongoId ?? _activeBookingId;
     if (id == null) return;
+    final messenger = ScaffoldMessenger.of(context);
     setState(() => _isProcessingOnlinePay = true);
 
     try {
@@ -967,12 +971,18 @@ class _CityRideScreenState extends State<CityRideScreen> {
             'sig_verified_city_${DateTime.now().millisecondsSinceEpoch}',
       });
 
-      if (!mounted) return;
-      _stopRidePolling();
+      if (!context.mounted) return;
       setState(() {
         _isProcessingOnlinePay = false;
-        _step = _CityStep.completed;
+        _onlinePaymentReceived = true;
+        _activeBooking?['paymentStatus'] = 'Paid';
       });
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Payment received. The driver will complete the ride.'),
+          backgroundColor: AppColors.success,
+        ),
+      );
     } catch (e) {
       if (!mounted) return;
       setState(() => _isProcessingOnlinePay = false);
@@ -985,6 +995,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
   }
 
   Future<void> _handleRazorpaySuccess(PaymentSuccessResponse response) async {
+    final messenger = ScaffoldMessenger.of(context);
     try {
       await BookingService.verifyPayment({
         'paymentId': _paymentRecordId,
@@ -992,12 +1003,18 @@ class _CityRideScreenState extends State<CityRideScreen> {
         'gatewayPaymentId': response.paymentId ?? '',
         'gatewaySignature': response.signature ?? '',
       });
-      if (!mounted) return;
-      _stopRidePolling();
+      if (!context.mounted) return;
       setState(() {
         _isProcessingOnlinePay = false;
-        _step = _CityStep.completed;
+        _onlinePaymentReceived = true;
+        _activeBooking?['paymentStatus'] = 'Paid';
       });
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Payment received. The driver will complete the ride.'),
+          backgroundColor: AppColors.success,
+        ),
+      );
     } catch (e) {
       if (!mounted) return;
       setState(() => _isProcessingOnlinePay = false);
@@ -1034,6 +1051,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
       _rideOtp = '';
       _liveDriverLatLng = null;
       _cashSelectedAfterEnd = false;
+      _onlinePaymentReceived = false;
       _rejectedBannerMsg = null;
     });
     _fetchNearbyDrivers();
@@ -2252,13 +2270,17 @@ class _CityRideScreenState extends State<CityRideScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
-          'Ride Ended · Complete Payment',
-          style: TextStyle(fontSize: 19, fontWeight: FontWeight.w900),
+        Text(
+          _onlinePaymentReceived
+              ? 'Payment Received'
+              : 'Ride Ended · Complete Payment',
+          style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w900),
         ),
         const SizedBox(height: 4),
         Text(
-          'Choose Cash or Online (Razorpay) to pay your driver.',
+          _onlinePaymentReceived
+              ? 'Payment confirmed. Waiting for the driver to complete the ride.'
+              : 'Choose Cash or Online (Razorpay) to pay your driver.',
           style: TextStyle(color: colors.textSecondary, fontSize: 13),
         ),
         const SizedBox(height: 16),
@@ -2290,7 +2312,31 @@ class _CityRideScreenState extends State<CityRideScreen> {
         ),
         const SizedBox(height: 16),
 
-        if (_cashSelectedAfterEnd)
+        if (_onlinePaymentReceived)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(14),
+            margin: const EdgeInsets.only(bottom: 14),
+            decoration: BoxDecoration(
+              color: AppColors.success.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: AppColors.success),
+            ),
+            child: const Row(
+              children: [
+                Icon(Icons.check_circle_rounded, color: AppColors.success),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Razorpay payment received. Your driver will now finish the ride.',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+        if (!_onlinePaymentReceived && _cashSelectedAfterEnd)
           Container(
             width: double.infinity,
             padding: const EdgeInsets.all(14),
@@ -2318,43 +2364,44 @@ class _CityRideScreenState extends State<CityRideScreen> {
           ),
 
         // Pay Cash Option
-        ElevatedButton.icon(
-          onPressed: (_isSubmitting || _isProcessingOnlinePay)
-              ? null
-              : _payCashAfterRide,
-          icon: const Icon(Icons.payments_outlined),
-          label: Text('Pay ₹$fare in Cash to Driver'),
-          style: ElevatedButton.styleFrom(
-            backgroundColor: Colors.black,
-            foregroundColor: Colors.white,
-            minimumSize: const Size(double.infinity, 50),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
+        if (!_onlinePaymentReceived) ...[
+          ElevatedButton.icon(
+            onPressed: (_isSubmitting || _isProcessingOnlinePay)
+                ? null
+                : _payCashAfterRide,
+            icon: const Icon(Icons.payments_outlined),
+            label: Text('Pay ₹$fare in Cash to Driver'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.black,
+              foregroundColor: Colors.white,
+              minimumSize: const Size(double.infinity, 50),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
             ),
           ),
-        ),
-        const SizedBox(height: 10),
+          const SizedBox(height: 10),
 
-        // Pay Online Razorpay Option
-        ElevatedButton.icon(
-          onPressed: (_isSubmitting || _isProcessingOnlinePay)
-              ? null
-              : _payOnlineWithRazorpay,
-          icon: const Icon(Icons.bolt_rounded),
-          label: Text(
-            _isProcessingOnlinePay
-                ? 'Opening Razorpay...'
-                : 'Pay ₹$fare Online (Razorpay / UPI)',
-          ),
-          style: ElevatedButton.styleFrom(
-            backgroundColor: AppColors.primaryYellow,
-            foregroundColor: Colors.black,
-            minimumSize: const Size(double.infinity, 50),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
+          ElevatedButton.icon(
+            onPressed: (_isSubmitting || _isProcessingOnlinePay)
+                ? null
+                : _payOnlineWithRazorpay,
+            icon: const Icon(Icons.bolt_rounded),
+            label: Text(
+              _isProcessingOnlinePay
+                  ? 'Opening Razorpay...'
+                  : 'Pay ₹$fare Online (Razorpay / UPI)',
+            ),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primaryYellow,
+              foregroundColor: Colors.black,
+              minimumSize: const Size(double.infinity, 50),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
             ),
           ),
-        ),
+        ],
       ],
     );
   }

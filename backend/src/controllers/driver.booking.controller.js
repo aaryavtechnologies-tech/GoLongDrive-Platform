@@ -388,6 +388,7 @@ const completeRide = asyncHandler(async (req, res) => {
       );
     }
   } else {
+    booking.paymentMethod = payment.paymentMethod;
     booking.paymentStatus = 'Paid';
   }
 

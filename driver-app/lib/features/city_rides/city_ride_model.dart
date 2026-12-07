@@ -35,6 +35,7 @@ class CityRideRequest {
 
   final double estimatedFare;
   final String paymentMethod;
+  final String paymentStatus;
   final String ridePin;
   final DateTime createdAt;
 
@@ -67,6 +68,7 @@ class CityRideRequest {
     required this.tripDurationMin,
     required this.estimatedFare,
     required this.paymentMethod,
+    this.paymentStatus = 'Pending',
     required this.ridePin,
     required this.createdAt,
     this.status = CityRideStatus.pending,
@@ -78,6 +80,7 @@ class CityRideRequest {
   CityRideRequest copyWith({
     CityRideStatus? status,
     String? paymentMethod,
+    String? paymentStatus,
     String? cancellationReason,
     double? cancellationFee,
     DateTime? completedAt,
@@ -104,6 +107,7 @@ class CityRideRequest {
       tripDurationMin: tripDurationMin,
       estimatedFare: estimatedFare,
       paymentMethod: paymentMethod ?? this.paymentMethod,
+      paymentStatus: paymentStatus ?? this.paymentStatus,
       ridePin: ridePin,
       createdAt: createdAt,
       status: status ?? this.status,
@@ -165,6 +169,7 @@ class CityRideRequest {
         'tripDurationMin': tripDurationMin,
         'estimatedFare': estimatedFare,
         'paymentMethod': paymentMethod,
+        'paymentStatus': paymentStatus,
         'ridePin': ridePin,
         'createdAt': createdAt.toIso8601String(),
         'status': status.name,
@@ -194,6 +199,7 @@ class CityRideRequest {
       tripDurationMin: json['tripDurationMin'] ?? 15,
       estimatedFare: (json['estimatedFare'] as num?)?.toDouble() ?? 150.0,
       paymentMethod: json['paymentMethod'] ?? 'Cash',
+      paymentStatus: json['paymentStatus'] ?? 'Pending',
       ridePin: json['ridePin'] ?? '1234',
       createdAt: json['createdAt'] != null
           ? DateTime.tryParse(json['createdAt']) ?? DateTime.now()
@@ -278,6 +284,7 @@ class CityRideRequest {
       tripDurationMin: wholeNumber(json['tripDurationMin']),
       estimatedFare: number(json['finalFare'] ?? json['estimatedFare']),
       paymentMethod: (json['paymentMethod'] ?? 'Cash').toString(),
+      paymentStatus: (json['paymentStatus'] ?? 'Pending').toString(),
       // Live PINs are verified by the backend and must never be exposed here.
       ridePin: '',
       createdAt: DateTime.tryParse((json['createdAt'] ?? '').toString()) ??

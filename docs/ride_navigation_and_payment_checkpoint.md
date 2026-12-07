@@ -46,8 +46,8 @@
   - Renders embedded QR code via `qr_flutter` (`QrImageView`) containing trip metadata for instant driver/inspector scanning.
 - **Automated Razorpay Payment Trigger**:
   - Listens for `UserSocketService.onRideAwaitingPayment` when the driver ends the ride.
-  - Automatically opens the Razorpay payment sheet (`_startPayment`).
-  - Verifies payment signature with the backend and updates both applications in real time.
+  - Shows Razorpay checkout to the customer after the final city-ride fare is set.
+  - On successful verification, marks the fare paid and notifies the driver; the ride remains active until the driver completes it.
 - **Ride History Tab Structure Fix**:
   - Replaced legacy filters with 4 dedicated, strictly sorted tabs:
     1. **Ongoing**: Active rides currently in progress or awaiting payment. Tapping navigates straight to `ActiveRideScreen`.
@@ -66,7 +66,7 @@
   - Updated `getCurrentRide` to include `DRIVER_ARRIVED` and `AWAITING_PAYMENT`.
   - Updated `startRide` to allow starting from `DRIVER_ARRIVED` status.
   - Updated `endRide` to store `actualDistance`, `actualDuration`, and calculate `finalFare`.
-  - Updated `completeRide` and payment verification to update booking status and emit socket events directly to driver and customer.
+  - Driver completion updates the booking to `Trip Completed`; city-ride payment verification only marks payment as paid and notifies both apps so the driver can complete the ride.
 - **Socket Relay**:
   - Added `driver:location_update` handler in `backend/src/config/socket.js` to relay live driver coordinates to `customerSockets` and `ride:<bookingId>` rooms.
   - Added `ride:join` room registration.

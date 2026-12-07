@@ -36,6 +36,8 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
 
   late Razorpay _razorpay;
   bool _isPaymentPending = false;
+  bool _isPaymentReceived = false;
+  bool _didNavigateToSummary = false;
   bool _isProcessingPayment = false;
   bool _isRideCancelled = false;
   Map<String, dynamic>? _rideDetails;
@@ -77,6 +79,15 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
     return false;
   }
 
+  bool get _isCityOrShortRide {
+    final bookingType = _rideDetails?['bookingType']?.toString().toLowerCase();
+    final tripType = _rideDetails?['tripType']?.toString().toLowerCase();
+    return _rideDetails?['isShortRide'] == true ||
+        bookingType == 'local' ||
+        bookingType == 'city_ride' ||
+        tripType == 'city ride';
+  }
+
   @override
   void initState() {
     super.initState();
@@ -90,7 +101,9 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
 
     // Polling fallback to guarantee payment sheet opens even if socket drops
     _statusPollTimer = Timer.periodic(const Duration(seconds: 4), (_) {
-      if (mounted && !_isPaymentPending) {
+      if (mounted &&
+          (!_isPaymentPending ||
+              (_isPaymentReceived && _isCityOrShortRide))) {
         _fetchRideDetails();
       }
     });
@@ -129,7 +142,7 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
           }
         });
         _fetchRideDetails().then((_) {
-          if (mounted) _showPaymentBottomSheet();
+          if (mounted && !_isPaymentReceived) _showPaymentBottomSheet();
         });
       }
     });
@@ -141,10 +154,10 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
         if (status == 'Awaiting Payment' || status == 'AwaitingPayment') {
           setState(() => _isPaymentPending = true);
           _fetchRideDetails().then((_) {
-            if (mounted) _showPaymentBottomSheet();
+            if (mounted && !_isPaymentReceived) _showPaymentBottomSheet();
           });
         } else if (status.contains('Complete')) {
-          Navigator.of(context).pushReplacementNamed('/ride-summary', arguments: widget.bookingId);
+          _showRideSummary();
         } else if (status.contains('Cancel')) {
           final cancelledBy = data['cancelledBy'] ?? 'Driver';
           final reason = data['reason'] ?? data['cancellationReason'] ?? 'This ride was cancelled.';
@@ -158,7 +171,7 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
     _rideCompletedSub = UserSocketService.onRideCompleted.listen((data) {
       if (!mounted) return;
       if (_matchesThisRide(data)) {
-        Navigator.of(context).pushReplacementNamed('/ride-summary', arguments: widget.bookingId);
+        _showRideSummary();
       }
     });
 
@@ -179,16 +192,24 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
         setState(() {
           _rideDetails = details;
           final status = (details['rideStatus'] ?? '').toString();
+          _isPaymentReceived =
+              (details['paymentStatus'] ?? '').toString().toLowerCase() == 'paid';
           if (status.contains('Cancel')) {
             final cancelledBy = details['cancelledBy'] ?? 'Driver';
             final reason = details['cancellationReason'] ?? 'This ride has been cancelled.';
             _handleRideCancelledByRemote(cancelledBy.toString(), reason.toString());
             return;
           }
+          if (status == 'Trip Completed') {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              _showRideSummary();
+            });
+            return;
+          }
           if (status == 'Awaiting Payment' || status == 'AwaitingPayment') {
             final wasPending = _isPaymentPending;
             _isPaymentPending = true;
-            if (!wasPending) {
+            if (!wasPending && !_isPaymentReceived) {
               WidgetsBinding.instance.addPostFrameCallback((_) {
                 _showPaymentBottomSheet();
               });
@@ -211,6 +232,13 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
     } catch (e) {
       debugPrint('Error fetching ride details: $e');
     }
+  }
+
+  void _showRideSummary() {
+    if (!mounted || _didNavigateToSummary) return;
+    _didNavigateToSummary = true;
+    Navigator.of(context)
+        .pushReplacementNamed('/ride-summary', arguments: widget.bookingId);
   }
 
   Future<void> _loadRoutePolyline() async {
@@ -329,19 +357,7 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
         'gatewayPaymentId': response.paymentId ?? '',
         'gatewaySignature': response.signature ?? '',
       });
-      setState(() {
-        _isPaymentPending = false;
-        _isProcessingPayment = false;
-      });
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Payment verified successfully! Finalizing ride...'),
-            backgroundColor: AppColors.success,
-          ),
-        );
-        Navigator.of(context).pushReplacementNamed('/ride-summary', arguments: widget.bookingId);
-      }
+      _onPaymentVerified();
     } catch (e) {
       setState(() => _isProcessingPayment = false);
       debugPrint('Verification error: $e');
@@ -350,6 +366,27 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
           const SnackBar(content: Text('Payment verification failed.')),
         );
       }
+    }
+  }
+
+  void _onPaymentVerified() {
+    if (!mounted) return;
+    final waitForDriver = _isCityOrShortRide;
+    setState(() {
+      _isPaymentReceived = true;
+      _isPaymentPending = waitForDriver;
+      _isProcessingPayment = false;
+    });
+    if (waitForDriver) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Payment received. Waiting for the driver to complete the ride.'),
+          backgroundColor: AppColors.success,
+        ),
+      );
+    } else {
+      Navigator.of(context)
+          .pushReplacementNamed('/ride-summary', arguments: widget.bookingId);
     }
   }
 
@@ -378,7 +415,7 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
   }
 
   void _showPaymentBottomSheet() {
-    if (!mounted) return;
+    if (!mounted || _isPaymentReceived) return;
 
     final num fare = (_rideDetails?['finalFare'] != null && _rideDetails!['finalFare'] > 0)
         ? _rideDetails!['finalFare']
@@ -414,18 +451,12 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
         rideDetails: _rideDetails,
         bookingId: widget.bookingId,
         razorpay: _razorpay,
+        onPaymentInitialized: (paymentId, orderId) {
+          _paymentRecordId = paymentId;
+          _razorpayOrderId = orderId;
+        },
         onPaymentSuccess: () {
-          setState(() {
-            _isPaymentPending = false;
-            _isProcessingPayment = false;
-          });
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Payment confirmed! Finalizing ride...'),
-              backgroundColor: AppColors.success,
-            ),
-          );
-          Navigator.of(context).pushReplacementNamed('/ride-summary', arguments: widget.bookingId);
+          _onPaymentVerified();
         },
       ),
     );
@@ -1044,8 +1075,16 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text('Trip Completed', style: AppTextStyles.mediumHeading.copyWith(color: colors.textPrimary)),
-                                Text('Complete payment to finalize ride', style: AppTextStyles.caption.copyWith(color: colors.textSecondary)),
+                                Text(
+                                  _isPaymentReceived ? 'Payment Received' : 'Ride Ended',
+                                  style: AppTextStyles.mediumHeading.copyWith(color: colors.textPrimary),
+                                ),
+                                Text(
+                                  _isPaymentReceived
+                                      ? 'Waiting for driver to complete ride'
+                                      : 'Complete payment to finalize ride',
+                                  style: AppTextStyles.caption.copyWith(color: colors.textSecondary),
+                                ),
                               ],
                             ),
                           ),
@@ -1056,39 +1095,49 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
                         ],
                       ),
                       const SizedBox(height: 16),
-                      ElevatedButton.icon(
-                        onPressed: _isProcessingPayment
-                            ? null
-                            : () {
-                                final num fare = (details != null && details['finalFare'] != null && details['finalFare'] > 0)
-                                    ? details['finalFare']
-                                    : (details?['estimatedFare'] ?? 100);
-                                _showOnlineCheckoutSheet(fare: fare);
-                              },
-                        icon: const Icon(Icons.bolt, color: Colors.black),
-                        label: _isProcessingPayment
-                            ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black))
-                            : const Text('PAY ONLINE (RAZORPAY / UPI) NOW', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.primaryGold,
-                          foregroundColor: Colors.black,
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                          minimumSize: const Size(double.infinity, 50),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      if (_isPaymentReceived)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 12),
+                          child: Text(
+                            'Payment confirmed. Your driver will complete the ride shortly.',
+                            textAlign: TextAlign.center,
+                          ),
+                        )
+                      else
+                        ElevatedButton.icon(
+                          onPressed: _isProcessingPayment
+                              ? null
+                              : () {
+                                  final num fare = (details != null && details['finalFare'] != null && details['finalFare'] > 0)
+                                      ? details['finalFare']
+                                      : (details?['estimatedFare'] ?? 100);
+                                  _showOnlineCheckoutSheet(fare: fare);
+                                },
+                          icon: const Icon(Icons.bolt, color: Colors.black),
+                          label: _isProcessingPayment
+                              ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black))
+                              : const Text('PAY ONLINE (RAZORPAY / UPI) NOW', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.primaryGold,
+                            foregroundColor: Colors.black,
+                            padding: const EdgeInsets.symmetric(vertical: 16),
+                            minimumSize: const Size(double.infinity, 50),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                          ),
                         ),
-                      ),
                       const SizedBox(height: 10),
-                      OutlinedButton.icon(
-                        onPressed: _showPaymentBottomSheet,
-                        icon: const Icon(Icons.receipt_long, size: 18, color: Colors.white),
-                        label: const Text('VIEW BILL BREAKDOWN', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size(double.infinity, 46),
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          side: BorderSide(color: colors.inputBorder),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      if (!_isPaymentReceived)
+                        OutlinedButton.icon(
+                          onPressed: _showPaymentBottomSheet,
+                          icon: const Icon(Icons.receipt_long, size: 18, color: Colors.white),
+                          label: const Text('VIEW BILL BREAKDOWN', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(double.infinity, 46),
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            side: BorderSide(color: colors.inputBorder),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
                         ),
-                      ),
                     ] else ...[
                       // --- Ride PIN Display Strip ---
                       Container(
@@ -1607,6 +1656,7 @@ class _OnlinePaymentCheckoutSheet extends StatefulWidget {
   final Map<String, dynamic>? rideDetails;
   final String bookingId;
   final Razorpay razorpay;
+  final void Function(String paymentId, String? orderId) onPaymentInitialized;
   final VoidCallback onPaymentSuccess;
 
   const _OnlinePaymentCheckoutSheet({
@@ -1614,6 +1664,7 @@ class _OnlinePaymentCheckoutSheet extends StatefulWidget {
     required this.rideDetails,
     required this.bookingId,
     required this.razorpay,
+    required this.onPaymentInitialized,
     required this.onPaymentSuccess,
   });
 
@@ -1651,6 +1702,9 @@ class _OnlinePaymentCheckoutSheetState extends State<_OnlinePaymentCheckoutSheet
       if (paymentRecordId == null) {
         throw Exception('Failed to obtain payment reference from server.');
       }
+      final orderId =
+          (orderRes['order']?['id'] ?? orderRes['order']?['orderId'])?.toString();
+      widget.onPaymentInitialized(paymentRecordId.toString(), orderId);
 
       final rzpKey = orderRes['keyId'] ??
           orderRes['key'] ??
@@ -1667,6 +1721,7 @@ class _OnlinePaymentCheckoutSheetState extends State<_OnlinePaymentCheckoutSheet
           'amount': (widget.fare * 100).toInt(),
           'name': 'GoLongDrive',
           'description': 'Trip Payment - ${widget.bookingId}',
+          if (orderId != null && orderId.isNotEmpty) 'order_id': orderId,
           'prefill': {
             'contact': contactPhone,
             'email': contactEmail,

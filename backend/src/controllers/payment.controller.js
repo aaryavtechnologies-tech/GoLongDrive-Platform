@@ -51,6 +51,11 @@ const createOrder = asyncHandler(async (req, res) => {
  */
 const verifyPayment = asyncHandler(async (req, res) => {
   const { paymentId, gatewayOrderId, gatewayPaymentId, gatewaySignature } = req.body;
+  const paymentRecord = await Payment.findOne({ paymentId });
+  if (!paymentRecord) throw ApiError.notFound('Payment record not found');
+  if (paymentRecord.customer.toString() !== req.user._id.toString()) {
+    throw ApiError.forbidden('Access denied');
+  }
 
   const payment = await verifyPaymentTransaction(
     paymentId,
@@ -65,12 +70,21 @@ const verifyPayment = asyncHandler(async (req, res) => {
     const booking = await Booking.findById(payment.booking);
     if (booking) {
       booking.paymentStatus = 'Paid';
-      booking.rideStatus = 'Trip Completed';
-      booking.completedAt = new Date();
+      booking.paymentMethod = PAYMENT_METHODS.ONLINE;
+      const isCityOrShortRide = Boolean(
+        booking.isShortRide ||
+        booking.bookingType === 'local' ||
+        booking.bookingType === 'city_ride' ||
+        booking.tripType === 'City Ride'
+      );
+      if (!isCityOrShortRide) {
+        booking.rideStatus = 'Trip Completed';
+        booking.completedAt = new Date();
+      }
       await booking.save();
 
-      // Free driver and calculate earnings
-      if (booking.driver) {
+      // City rides remain assigned until the driver confirms completion.
+      if (booking.driver && !isCityOrShortRide) {
         const Driver = require('../models/Driver.model');
         const { AVAILABILITY_STATUS } = require('../utils/constants');
         await Driver.findByIdAndUpdate(booking.driver, { availabilityStatus: AVAILABILITY_STATUS.AVAILABLE });
@@ -102,7 +116,9 @@ const verifyPayment = asyncHandler(async (req, res) => {
               paymentId: payment._id,
               amount: payment.amount,
             });
-            io.to(driverSock).emit('ride:completed', rideCompletedPayload);
+            if (!isCityOrShortRide) {
+              io.to(driverSock).emit('ride:completed', rideCompletedPayload);
+            }
           }
         }
 
@@ -110,12 +126,16 @@ const verifyPayment = asyncHandler(async (req, res) => {
           const custSock = getCustomerSocket(booking.customer);
           if (custSock) {
             io.to(custSock).emit('payment:confirmed', { bookingId: booking.bookingId, amount: payment.amount });
-            io.to(custSock).emit('ride:completed', rideCompletedPayload);
+            if (!isCityOrShortRide) {
+              io.to(custSock).emit('ride:completed', rideCompletedPayload);
+            }
           }
         }
 
-        io.to(`ride:${booking.bookingId}`).emit('ride:completed', rideCompletedPayload);
-        io.to(`ride:${booking._id}`).emit('ride:completed', rideCompletedPayload);
+        if (!isCityOrShortRide) {
+          io.to(`ride:${booking.bookingId}`).emit('ride:completed', rideCompletedPayload);
+          io.to(`ride:${booking._id}`).emit('ride:completed', rideCompletedPayload);
+        }
       } catch (sockErr) {
         console.error('Socket emission error on payment verify:', sockErr.message);
       }
@@ -125,9 +145,11 @@ const verifyPayment = asyncHandler(async (req, res) => {
         paymentId: payment._id,
         amount: payment.amount,
       });
-      emitBookingEvent('ride:completed', {
-        bookingId: booking.bookingId,
-      });
+      if (!isCityOrShortRide) {
+        emitBookingEvent('ride:completed', {
+          bookingId: booking.bookingId,
+        });
+      }
     }
   }
 

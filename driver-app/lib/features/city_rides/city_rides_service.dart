@@ -377,6 +377,7 @@ class CityRidesService {
     final completed = current.copyWith(
       status: CityRideStatus.completed,
       paymentMethod: cashCollected ? 'Cash' : current.paymentMethod,
+      paymentStatus: 'Paid',
       completedAt: DateTime.now(),
     );
 
@@ -413,6 +414,7 @@ class CityRidesService {
     final completed = current.copyWith(
       status: CityRideStatus.completed,
       paymentMethod: paymentMethod ?? 'Online',
+      paymentStatus: 'Paid',
       completedAt: DateTime.now(),
     );
     final history = List<CityRideRequest>.from(completedRides.value)
@@ -421,6 +423,17 @@ class CityRidesService {
     completedRides.value = history;
     await _saveCompletedRides();
     activeRide.value = completed;
+  }
+
+  void markPaymentReceivedFromSocket() {
+    final current = activeRide.value;
+    if (current == null || current.status != CityRideStatus.awaitingPayment) {
+      return;
+    }
+    activeRide.value = current.copyWith(
+      paymentMethod: 'Online',
+      paymentStatus: 'Paid',
+    );
   }
 
   void updatePaymentModeFromSocket(String method) {

@@ -66,11 +66,11 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
       if (_ride != null && incId == _ride!.id) {
         setState(() {
           _isPaymentReceived = true;
-          _stage = _TripStage.completed;
+          _stage = _TripStage.awaitingPayment;
         });
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Payment confirmed! Trip completed.'),
+            content: Text('Payment confirmed! Verify the PIN to complete the trip.'),
             backgroundColor: AppColors.success,
           ),
         );
@@ -512,6 +512,9 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
           if (mounted) {
             setState(() {
               _ride = Ride.fromJson(rideData);
+              _isPaymentReceived =
+                  (rideData['paymentStatus'] ?? '').toString().toLowerCase() ==
+                      'paid';
               final status = rideData['rideStatus'];
               if (status != null && status.toString().contains('Cancel')) {
                 _handleCustomerCancelled(rideData['cancellationReason']?.toString() ?? 'Ride was cancelled.');
@@ -1079,7 +1082,7 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
                                 const SizedBox(height: 6),
                                 Text(
                                   _isPaymentReceived
-                                      ? 'Payment has been confirmed via Razorpay! Trip completed.'
+                                      ? 'Payment confirmed via Razorpay. Verify the passenger PIN to complete the trip.'
                                       : 'Passenger is completing online payment via Razorpay on their app. Please wait for confirmation.',
                                   style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
                                 ),
