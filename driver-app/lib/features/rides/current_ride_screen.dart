@@ -51,6 +51,7 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
   bool _loading = true;
   bool _actionLoading = false;
   bool _isPaymentReceived = false;
+  bool _isCityOrShortRide = false;
   bool _isCancelled = false;
   StreamSubscription? _paymentSub;
   StreamSubscription? _completeSub;
@@ -70,7 +71,8 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
         });
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Payment confirmed! Verify the PIN to complete the trip.'),
+            content:
+                Text('Payment confirmed! Verify the PIN to complete the trip.'),
             backgroundColor: AppColors.success,
           ),
         );
@@ -91,8 +93,10 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
     _cancelSub = SocketService.onRideCancelled.listen((data) {
       if (!mounted || _isCancelled) return;
       final incId = (data['bookingId'] ?? data['_id'])?.toString();
-      if (_ride != null && (incId == null || incId == _ride!.id || incId == _ride!.customerId)) {
-        _handleCustomerCancelled(data['reason']?.toString() ?? 'The passenger has cancelled the ride.');
+      if (_ride != null &&
+          (incId == null || incId == _ride!.id || incId == _ride!.customerId)) {
+        _handleCustomerCancelled(data['reason']?.toString() ??
+            'The passenger has cancelled the ride.');
       }
     });
   }
@@ -126,7 +130,8 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
                 color: Colors.red.withValues(alpha: 0.15),
                 shape: BoxShape.circle,
               ),
-              child: const Icon(Icons.cancel_outlined, color: Colors.red, size: 24),
+              child: const Icon(Icons.cancel_outlined,
+                  color: Colors.red, size: 24),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -224,10 +229,14 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
               ),
               decoration: BoxDecoration(
                 color: AppColors.surface,
-                borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+                borderRadius:
+                    const BorderRadius.vertical(top: Radius.circular(28)),
                 border: Border(top: BorderSide(color: AppColors.borderSubtle2)),
                 boxShadow: [
-                  BoxShadow(color: Colors.black.withValues(alpha: 0.5), blurRadius: 20, offset: const Offset(0, -4)),
+                  BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.5),
+                      blurRadius: 20,
+                      offset: const Offset(0, -4)),
                 ],
               ),
               child: SingleChildScrollView(
@@ -254,7 +263,8 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
                             color: Colors.red.withValues(alpha: 0.15),
                             shape: BoxShape.circle,
                           ),
-                          child: const Icon(Icons.cancel_outlined, color: Colors.red, size: 22),
+                          child: const Icon(Icons.cancel_outlined,
+                              color: Colors.red, size: 22),
                         ),
                         const SizedBox(width: 12),
                         Expanded(
@@ -280,8 +290,10 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
                           ),
                         ),
                         IconButton(
-                          icon: Icon(Icons.close, color: AppColors.textSecondary),
-                          onPressed: () => Navigator.of(bottomSheetContext).pop(),
+                          icon:
+                              Icon(Icons.close, color: AppColors.textSecondary),
+                          onPressed: () =>
+                              Navigator.of(bottomSheetContext).pop(),
                         ),
                       ],
                     ),
@@ -298,7 +310,8 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
                         },
                         borderRadius: BorderRadius.circular(12),
                         child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+                          padding: const EdgeInsets.symmetric(
+                              vertical: 8, horizontal: 4),
                           child: Row(
                             children: [
                               Container(
@@ -307,14 +320,19 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
                                   border: Border.all(
-                                    color: isSelected ? AppColors.gold : AppColors.borderSubtle2,
+                                    color: isSelected
+                                        ? AppColors.gold
+                                        : AppColors.borderSubtle2,
                                     width: 2,
                                   ),
-                                  color: isSelected ? AppColors.gold : Colors.transparent,
+                                  color: isSelected
+                                      ? AppColors.gold
+                                      : Colors.transparent,
                                 ),
                                 child: isSelected
                                     ? const Center(
-                                        child: Icon(Icons.check, size: 14, color: Colors.black),
+                                        child: Icon(Icons.check,
+                                            size: 14, color: Colors.black),
                                       )
                                     : null,
                               ),
@@ -324,7 +342,9 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
                                   r,
                                   style: TextStyle(
                                     color: AppColors.textPrimary,
-                                    fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
+                                    fontWeight: isSelected
+                                        ? FontWeight.w600
+                                        : FontWeight.normal,
                                     fontSize: 14,
                                   ),
                                 ),
@@ -337,7 +357,8 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
                     if (selectedReason == 'Other.') ...[
                       const SizedBox(height: 12),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 4),
                         decoration: BoxDecoration(
                           color: AppColors.surfaceAlt,
                           borderRadius: BorderRadius.circular(12),
@@ -347,10 +368,12 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
                           controller: customController,
                           maxLines: 3,
                           maxLength: 200,
-                          style: TextStyle(color: AppColors.textPrimary, fontSize: 13),
+                          style: TextStyle(
+                              color: AppColors.textPrimary, fontSize: 13),
                           decoration: InputDecoration(
                             hintText: 'Enter cancellation details...',
-                            hintStyle: TextStyle(color: AppColors.textMuted, fontSize: 13),
+                            hintStyle: TextStyle(
+                                color: AppColors.textMuted, fontSize: 13),
                             border: InputBorder.none,
                             counterText: '',
                           ),
@@ -368,7 +391,8 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
                             style: OutlinedButton.styleFrom(
                               padding: const EdgeInsets.symmetric(vertical: 14),
                               side: BorderSide(color: AppColors.borderSubtle2),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12)),
                             ),
                             child: Text(
                               'Keep Ride',
@@ -390,27 +414,40 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
                                       context: bottomSheetContext,
                                       builder: (confirmCtx) => AlertDialog(
                                         backgroundColor: AppColors.surface,
-                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                                        shape: RoundedRectangleBorder(
+                                            borderRadius:
+                                                BorderRadius.circular(16)),
                                         title: Text(
                                           'Confirm Ride Cancellation',
-                                          style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.bold),
+                                          style: TextStyle(
+                                              color: AppColors.textPrimary,
+                                              fontWeight: FontWeight.bold),
                                         ),
                                         content: Text(
                                           'Are you sure you want to cancel this ride? This will release the passenger and reset your status.',
-                                          style: TextStyle(color: AppColors.textSecondary),
+                                          style: TextStyle(
+                                              color: AppColors.textSecondary),
                                         ),
                                         actions: [
                                           TextButton(
-                                            onPressed: () => Navigator.of(confirmCtx).pop(false),
-                                            child: Text('No, Keep Ride', style: TextStyle(color: AppColors.textSecondary)),
+                                            onPressed: () =>
+                                                Navigator.of(confirmCtx)
+                                                    .pop(false),
+                                            child: Text('No, Keep Ride',
+                                                style: TextStyle(
+                                                    color: AppColors
+                                                        .textSecondary)),
                                           ),
                                           ElevatedButton(
-                                            onPressed: () => Navigator.of(confirmCtx).pop(true),
+                                            onPressed: () =>
+                                                Navigator.of(confirmCtx)
+                                                    .pop(true),
                                             style: ElevatedButton.styleFrom(
                                               backgroundColor: Colors.red,
                                               foregroundColor: Colors.white,
                                             ),
-                                            child: const Text('Yes, Cancel Ride'),
+                                            child:
+                                                const Text('Yes, Cancel Ride'),
                                           ),
                                         ],
                                       ),
@@ -421,28 +458,33 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
                                     setModalState(() => isSubmitting = true);
                                     try {
                                       final targetId = _ride!.id;
-                                      final customDetails = selectedReason == 'Other.'
-                                          ? customController.text.trim()
-                                          : null;
+                                      final customDetails =
+                                          selectedReason == 'Other.'
+                                              ? customController.text.trim()
+                                              : null;
                                       final res = await ApiService.post(
                                         '/driver/bookings/rides/$targetId/cancel',
                                         body: {
                                           'reason': selectedReason,
-                                          if (customDetails != null && customDetails.isNotEmpty)
+                                          if (customDetails != null &&
+                                              customDetails.isNotEmpty)
                                             'details': customDetails,
                                         },
                                       );
 
                                       if (!mounted) return;
-                                      if (res.statusCode == 200 || res.statusCode == 201) {
+                                      if (res.statusCode == 200 ||
+                                          res.statusCode == 201) {
                                         _isCancelled = true;
                                         _paymentSub?.cancel();
                                         _completeSub?.cancel();
                                         _cancelSub?.cancel();
                                         Navigator.of(bottomSheetContext).pop();
-                                        ScaffoldMessenger.of(context).showSnackBar(
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
                                           const SnackBar(
-                                            content: Text('Ride cancelled successfully.'),
+                                            content: Text(
+                                                'Ride cancelled successfully.'),
                                             backgroundColor: AppColors.success,
                                           ),
                                         );
@@ -452,18 +494,22 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
                                           context.go('/tabs');
                                         }
                                       } else {
-                                        setModalState(() => isSubmitting = false);
+                                        setModalState(
+                                            () => isSubmitting = false);
                                         final err = jsonDecode(res.body);
-                                        ScaffoldMessenger.of(context).showSnackBar(
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
                                           SnackBar(
-                                            content: Text(err['message'] ?? 'Failed to cancel ride'),
+                                            content: Text(err['message'] ??
+                                                'Failed to cancel ride'),
                                             backgroundColor: Colors.red,
                                           ),
                                         );
                                       }
                                     } catch (e) {
                                       setModalState(() => isSubmitting = false);
-                                      ScaffoldMessenger.of(context).showSnackBar(
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
                                         SnackBar(
                                           content: Text('Error: $e'),
                                           backgroundColor: Colors.red,
@@ -475,18 +521,22 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
                               backgroundColor: Colors.red,
                               foregroundColor: Colors.white,
                               padding: const EdgeInsets.symmetric(vertical: 14),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12)),
                               elevation: 0,
                             ),
                             child: isSubmitting
                                 ? const SizedBox(
                                     height: 18,
                                     width: 18,
-                                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                    child: CircularProgressIndicator(
+                                        strokeWidth: 2, color: Colors.white),
                                   )
                                 : const Text(
                                     'Cancel Ride',
-                                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                                    style: TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 14),
                                   ),
                           ),
                         ),
@@ -515,9 +565,19 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
               _isPaymentReceived =
                   (rideData['paymentStatus'] ?? '').toString().toLowerCase() ==
                       'paid';
+              final bookingType =
+                  (rideData['bookingType'] ?? '').toString().toLowerCase();
+              final tripType =
+                  (rideData['tripType'] ?? '').toString().toLowerCase();
+              _isCityOrShortRide = rideData['isShortRide'] == true ||
+                  bookingType == 'local' ||
+                  bookingType == 'city_ride' ||
+                  tripType == 'city ride';
               final status = rideData['rideStatus'];
               if (status != null && status.toString().contains('Cancel')) {
-                _handleCustomerCancelled(rideData['cancellationReason']?.toString() ?? 'Ride was cancelled.');
+                _handleCustomerCancelled(
+                    rideData['cancellationReason']?.toString() ??
+                        'Ride was cancelled.');
                 return;
               }
               if (status == 'Trip Started') {
@@ -552,7 +612,8 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
     try {
       if (_stage == _TripStage.arriving) {
         // Driver arrived at pickup location - notify backend and customer
-        final res = await ApiService.post('/driver/bookings/rides/${_ride!.id}/arrive');
+        final res =
+            await ApiService.post('/driver/bookings/rides/${_ride!.id}/arrive');
         if (res.statusCode == 200) {
           if (mounted) {
             setState(() => _stage = _TripStage.arrived);
@@ -603,7 +664,9 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
       } else if (_stage == _TripStage.inProgress) {
         // End Trip - transitions to Awaiting Payment
         final double dist = _ride!.distanceKm > 0 ? _ride!.distanceKm : 1.0;
-        final double fare = _ride!.fare > 0 ? _ride!.fare : (_ride!.baseFare + (dist * _ride!.pricePerKm));
+        final double fare = _ride!.fare > 0
+            ? _ride!.fare
+            : (_ride!.baseFare + (dist * _ride!.pricePerKm));
         final res = await ApiService.post(
           '/driver/bookings/rides/${_ride!.id}/end',
           body: {
@@ -617,7 +680,8 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
             setState(() => _stage = _TripStage.awaitingPayment);
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(
-                content: Text('Trip ended! Customer has been prompted for payment.'),
+                content:
+                    Text('Trip ended! Customer has been prompted for payment.'),
                 backgroundColor: AppColors.gold,
               ),
             );
@@ -629,7 +693,26 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
           }
         }
       } else if (_stage == _TripStage.awaitingPayment) {
-        // Complete Trip (Requires PIN)
+        var cashCollected = false;
+        if (!_isPaymentReceived && !_isCityOrShortRide) {
+          await _fetchCurrentRide();
+          if (!mounted) return;
+          if (!_isPaymentReceived) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text(
+                  'Payment is still pending. Wait for the passenger to pay online.',
+                ),
+              ),
+            );
+            return;
+          }
+        } else if (!_isPaymentReceived) {
+          setState(() => _actionLoading = false);
+          cashCollected = await _confirmCashCollected();
+          if (!cashCollected) return;
+        }
+
         setState(() => _actionLoading = false);
         final pin = await _showPinDialog(isEndRide: true);
         if (pin == null) return;
@@ -638,7 +721,7 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
 
         final res = await ApiService.post(
             '/driver/bookings/rides/${_ride!.id}/complete',
-            body: { 'otp': pin });
+            body: {'otp': pin, 'cashCollected': cashCollected});
         if (res.statusCode == 200) {
           if (mounted) {
             setState(() => _stage = _TripStage.completed);
@@ -659,8 +742,8 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
             }
           } catch (_) {}
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(errorText)));
+            ScaffoldMessenger.of(context)
+                .showSnackBar(SnackBar(content: Text(errorText)));
           }
         }
       } else if (_stage == _TripStage.completed) {
@@ -678,6 +761,46 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
     }
   }
 
+  Future<bool> _confirmCashCollected() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: const Text('Confirm cash received'),
+        content: Text(
+          'Confirm that the passenger paid ₹${_ride!.fare.toStringAsFixed(0)} in cash. If they are paying online, cancel and wait for payment confirmation.',
+          style: TextStyle(color: AppColors.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child:
+                Text('Not yet', style: TextStyle(color: AppColors.textMuted)),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.gold),
+            child: const Text(
+              'Cash received',
+              style:
+                  TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+            ),
+          ),
+        ],
+      ),
+    );
+    return confirmed ?? false;
+  }
+
+  String get _currentActionLabel {
+    if (_stage == _TripStage.awaitingPayment) {
+      if (_isPaymentReceived) return 'Verify PIN & Complete';
+      if (_isCityOrShortRide) return 'Confirm Cash & Complete';
+      return 'Check Payment Status';
+    }
+    return _stage.actionLabel;
+  }
+
   Future<String?> _showPinDialog({bool isEndRide = false}) async {
     final controller = TextEditingController();
     return showDialog<String>(
@@ -686,14 +809,16 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
       builder: (context) {
         return AlertDialog(
           backgroundColor: AppColors.surface,
-          title: Text(isEndRide ? 'Enter Completion PIN' : 'Enter Passenger PIN', style: AppText.cardHeadline),
+          title: Text(
+              isEndRide ? 'Enter Completion PIN' : 'Enter Passenger PIN',
+              style: AppText.cardHeadline),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                isEndRide 
-                  ? 'Please ask the passenger for the 4-digit PIN (shown on their app) to finalize the trip.'
-                  : 'Please ask the passenger for their 4-digit verification PIN to start the ride.',
+                isEndRide
+                    ? 'Please ask the passenger for the 4-digit PIN (shown on their app) to finalize the trip.'
+                    : 'Please ask the passenger for their 4-digit verification PIN to start the ride.',
                 style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
               ),
               const SizedBox(height: 16),
@@ -761,7 +886,9 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
     final target = resolved ?? ride;
     if (target.pickupLat == null || target.pickupLng == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("Couldn't locate pickup coordinates for navigation.")),
+        const SnackBar(
+            content:
+                Text("Couldn't locate pickup coordinates for navigation.")),
       );
       return;
     }
@@ -827,7 +954,8 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
         url =
             'https://www.google.com/maps/dir/?api=1&destination=${Uri.encodeComponent(_ride!.pickupAddress)}';
       }
-    } else if (_stage == _TripStage.inProgress || _stage == _TripStage.awaitingPayment) {
+    } else if (_stage == _TripStage.inProgress ||
+        _stage == _TripStage.awaitingPayment) {
       if (_ride!.dropLat != null && _ride!.dropLng != null) {
         url =
             'https://www.google.com/maps/dir/?api=1&destination=${_ride!.dropLat},${_ride!.dropLng}';
@@ -882,7 +1010,8 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
         if (didPop) return;
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Screen is locked during active ride. Please complete the trip.'),
+            content: Text(
+                'Screen is locked during active ride. Please complete the trip.'),
             duration: Duration(seconds: 2),
             backgroundColor: AppColors.gold,
           ),
@@ -901,14 +1030,17 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
                       children: [
                         IconButton(
                           icon: Icon(Icons.arrow_back,
-                              color: canLeave ? AppColors.textPrimary : AppColors.textMuted),
+                              color: canLeave
+                                  ? AppColors.textPrimary
+                                  : AppColors.textMuted),
                           onPressed: () {
                             if (canLeave) {
                               context.pop();
                             } else {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 const SnackBar(
-                                  content: Text('Trip is in progress. Navigation is locked.'),
+                                  content: Text(
+                                      'Trip is in progress. Navigation is locked.'),
                                   duration: Duration(seconds: 2),
                                 ),
                               );
@@ -917,14 +1049,19 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
                         ),
                         const SizedBox(width: 4),
                         Text('Current Ride', style: AppText.cardHeadline),
-                        if (_stage != _TripStage.completed && _stage != _TripStage.awaitingPayment) ...[
+                        if (_stage != _TripStage.completed &&
+                            _stage != _TripStage.awaitingPayment) ...[
                           const Spacer(),
                           TextButton.icon(
                             onPressed: _showCancelRideSheet,
-                            icon: const Icon(Icons.cancel_outlined, size: 16, color: Colors.redAccent),
+                            icon: const Icon(Icons.cancel_outlined,
+                                size: 16, color: Colors.redAccent),
                             label: const Text(
                               'Cancel Ride',
-                              style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold, fontSize: 13),
+                              style: TextStyle(
+                                  color: Colors.redAccent,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13),
                             ),
                           ),
                         ],
@@ -984,15 +1121,18 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
                             width: double.infinity,
                             child: ElevatedButton.icon(
                               onPressed: () {
-                                if (_stage == _TripStage.arriving || _stage == _TripStage.arrived) {
+                                if (_stage == _TripStage.arriving ||
+                                    _stage == _TripStage.arrived) {
                                   _startAutoNavigationToPickup();
                                 } else {
                                   _startAutoNavigationToDrop();
                                 }
                               },
-                              icon: const Icon(Icons.navigation, color: Colors.black),
+                              icon: const Icon(Icons.navigation,
+                                  color: Colors.black),
                               label: Text(
-                                _stage == _TripStage.arriving || _stage == _TripStage.arrived
+                                _stage == _TripStage.arriving ||
+                                        _stage == _TripStage.arrived
                                     ? 'Turn-by-Turn to Pickup'
                                     : 'Turn-by-Turn to Drop',
                                 style: const TextStyle(
@@ -1002,7 +1142,8 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
                               ),
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: AppColors.gold,
-                                padding: const EdgeInsets.symmetric(vertical: 16),
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 16),
                                 shape: RoundedRectangleBorder(
                                     borderRadius: BorderRadius.circular(12)),
                               ),
@@ -1019,7 +1160,8 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
                               width: double.infinity,
                               child: OutlinedButton.icon(
                                 onPressed: _openGoogleMaps,
-                                icon: const Icon(Icons.map, color: AppColors.gold),
+                                icon: const Icon(Icons.map,
+                                    color: AppColors.gold),
                                 label: const Text('Open in Google Maps App',
                                     style: TextStyle(
                                         color: AppColors.gold,
@@ -1028,8 +1170,8 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
                                   padding:
                                       const EdgeInsets.symmetric(vertical: 16),
                                   side: BorderSide(
-                                      color:
-                                          AppColors.gold.withValues(alpha: 0.5)),
+                                      color: AppColors.gold
+                                          .withValues(alpha: 0.5)),
                                   shape: RoundedRectangleBorder(
                                       borderRadius: BorderRadius.circular(12)),
                                 ),
@@ -1046,7 +1188,9 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
                               color: AppColors.surface,
                               borderRadius: BorderRadius.circular(16),
                               border: Border.all(
-                                color: _isPaymentReceived ? AppColors.success : AppColors.gold,
+                                color: _isPaymentReceived
+                                    ? AppColors.success
+                                    : AppColors.gold,
                                 width: 1.5,
                               ),
                             ),
@@ -1056,14 +1200,22 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
                                 Row(
                                   children: [
                                     Icon(
-                                      _isPaymentReceived ? Icons.check_circle : Icons.hourglass_top,
-                                      color: _isPaymentReceived ? AppColors.success : AppColors.gold,
+                                      _isPaymentReceived
+                                          ? Icons.check_circle
+                                          : Icons.hourglass_top,
+                                      color: _isPaymentReceived
+                                          ? AppColors.success
+                                          : AppColors.gold,
                                     ),
                                     const SizedBox(width: 8),
                                     Text(
-                                      _isPaymentReceived ? 'Payment Verified' : 'Awaiting Customer Payment',
+                                      _isPaymentReceived
+                                          ? 'Payment Verified'
+                                          : 'Awaiting Customer Payment',
                                       style: TextStyle(
-                                        color: _isPaymentReceived ? AppColors.success : AppColors.gold,
+                                        color: _isPaymentReceived
+                                            ? AppColors.success
+                                            : AppColors.gold,
                                         fontWeight: FontWeight.bold,
                                         fontSize: 15,
                                       ),
@@ -1083,188 +1235,199 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
                                 Text(
                                   _isPaymentReceived
                                       ? 'Payment confirmed via Razorpay. Verify the passenger PIN to complete the trip.'
-                                      : 'Passenger is completing online payment via Razorpay on their app. Please wait for confirmation.',
-                                  style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
+                                      : _isCityOrShortRide
+                                          ? 'If you received cash, confirm it when completing the trip. Otherwise, wait for the passenger to pay online.'
+                                          : 'Passenger is completing online payment via Razorpay on their app. Please wait for confirmation.',
+                                  style: TextStyle(
+                                      color: AppColors.textSecondary,
+                                      fontSize: 13),
                                 ),
                               ],
                             ),
                           ),
                         ],
 
-                      // --- RideTimeline (pickup / drop) ---
-                      Container(
-                        padding: const EdgeInsets.all(20),
-                        decoration: cardDecoration(radius: 20),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Column(
-                              children: [
-                                const Icon(Icons.circle,
-                                    size: 10, color: AppColors.gold),
-                                Container(
-                                    width: 1.5,
-                                    height: 36,
-                                    color: AppColors.divider),
-                                Icon(Icons.location_on,
-                                    size: 12, color: AppColors.textMuted),
-                              ],
-                            ),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+                        // --- RideTimeline (pickup / drop) ---
+                        Container(
+                          padding: const EdgeInsets.all(20),
+                          decoration: cardDecoration(radius: 20),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Column(
                                 children: [
-                                  Text(ride.pickupAddress,
-                                      style: TextStyle(
-                                          color: AppColors.textPrimary,
-                                          fontSize: 14,
-                                          height: 1.3)),
-                                  const SizedBox(height: 20),
-                                  Text(ride.dropAddress,
-                                      style: TextStyle(
-                                          color: AppColors.textSecondary,
-                                          fontSize: 14,
-                                          height: 1.3)),
+                                  const Icon(Icons.circle,
+                                      size: 10, color: AppColors.gold),
+                                  Container(
+                                      width: 1.5,
+                                      height: 36,
+                                      color: AppColors.divider),
+                                  Icon(Icons.location_on,
+                                      size: 12, color: AppColors.textMuted),
                                 ],
                               ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-
-                      // --- CustomerCard (compact) ---
-                      Container(
-                        padding: const EdgeInsets.all(16),
-                        decoration: cardDecoration(radius: 20),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 44,
-                              height: 44,
-                              decoration: const BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: AppColors.goldTint),
-                              child: const Icon(Icons.person,
-                                  color: AppColors.gold, size: 22),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(ride.customerName,
-                                      style: TextStyle(
-                                          color: AppColors.textPrimary,
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.w700)),
-                                  Text(
-                                      '₹${ride.fare.toStringAsFixed(0)} · ${ride.paymentMethod}',
-                                      style: TextStyle(
-                                          color: AppColors.textMuted,
-                                          fontSize: 12)),
-                                ],
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(ride.pickupAddress,
+                                        style: TextStyle(
+                                            color: AppColors.textPrimary,
+                                            fontSize: 14,
+                                            height: 1.3)),
+                                    const SizedBox(height: 20),
+                                    Text(ride.dropAddress,
+                                        style: TextStyle(
+                                            color: AppColors.textSecondary,
+                                            fontSize: 14,
+                                            height: 1.3)),
+                                  ],
+                                ),
                               ),
-                            ),
-                            _roundIconButton(Icons.message_outlined),
-                            const SizedBox(width: 10),
-                            _roundIconButton(Icons.call, onTap: () async {
-                              final uri = Uri.parse('tel:${ride.customerPhone}');
-                              if (await canLaunchUrl(uri)) {
-                                await launchUrl(uri);
-                              }
-                            }),
-                          ],
+                            ],
+                          ),
                         ),
-                      ),
-                      if (_stage != _TripStage.completed && _stage != _TripStage.awaitingPayment) ...[
                         const SizedBox(height: 16),
-                        SizedBox(
-                          width: double.infinity,
-                          child: OutlinedButton.icon(
-                            onPressed: _showCancelRideSheet,
-                            icon: const Icon(Icons.cancel_outlined, size: 18, color: Colors.redAccent),
-                            label: const Text(
-                              'Cancel Ride',
-                              style: TextStyle(
-                                color: Colors.redAccent,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 14,
+
+                        // --- CustomerCard (compact) ---
+                        Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: cardDecoration(radius: 20),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 44,
+                                height: 44,
+                                decoration: const BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: AppColors.goldTint),
+                                child: const Icon(Icons.person,
+                                    color: AppColors.gold, size: 22),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(ride.customerName,
+                                        style: TextStyle(
+                                            color: AppColors.textPrimary,
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w700)),
+                                    Text(
+                                        '₹${ride.fare.toStringAsFixed(0)} · ${ride.paymentMethod}',
+                                        style: TextStyle(
+                                            color: AppColors.textMuted,
+                                            fontSize: 12)),
+                                  ],
+                                ),
+                              ),
+                              _roundIconButton(Icons.message_outlined),
+                              const SizedBox(width: 10),
+                              _roundIconButton(Icons.call, onTap: () async {
+                                final uri =
+                                    Uri.parse('tel:${ride.customerPhone}');
+                                if (await canLaunchUrl(uri)) {
+                                  await launchUrl(uri);
+                                }
+                              }),
+                            ],
+                          ),
+                        ),
+                        if (_stage != _TripStage.completed &&
+                            _stage != _TripStage.awaitingPayment) ...[
+                          const SizedBox(height: 16),
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton.icon(
+                              onPressed: _showCancelRideSheet,
+                              icon: const Icon(Icons.cancel_outlined,
+                                  size: 18, color: Colors.redAccent),
+                              label: const Text(
+                                'Cancel Ride',
+                                style: TextStyle(
+                                  color: Colors.redAccent,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 14,
+                                ),
+                              ),
+                              style: OutlinedButton.styleFrom(
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 14),
+                                side: BorderSide(
+                                    color: Colors.redAccent
+                                        .withValues(alpha: 0.4)),
+                                shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(14)),
                               ),
                             ),
-                            style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(vertical: 14),
-                              side: BorderSide(color: Colors.redAccent.withValues(alpha: 0.4)),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 16),
+
+                        // --- RideSupportCard ---
+                        Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: cardDecoration(
+                              radius: 20, bg: AppColors.surfaceAlt),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.support_agent,
+                                  color: AppColors.gold, size: 20),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Text('Need help with this trip?',
+                                    style: TextStyle(
+                                        color: AppColors.textPrimary,
+                                        fontSize: 13)),
+                              ),
+                              TextButton(
+                                onPressed: () {},
+                                child: const Text('Contact Support',
+                                    style: TextStyle(
+                                        color: AppColors.gold,
+                                        fontWeight: FontWeight.w600)),
+                              ),
+                            ],
                           ),
                         ),
                       ],
-                      const SizedBox(height: 16),
+                    ),
+                  ),
+                ],
+              ),
 
-                      // --- RideSupportCard ---
-                      Container(
-                        padding: const EdgeInsets.all(16),
-                        decoration: cardDecoration(
-                            radius: 20, bg: AppColors.surfaceAlt),
-                        child: Row(
-                          children: [
-                            const Icon(Icons.support_agent,
-                                color: AppColors.gold, size: 20),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Text('Need help with this trip?',
-                                  style: TextStyle(
-                                      color: AppColors.textPrimary,
-                                      fontSize: 13)),
-                            ),
-                            TextButton(
-                              onPressed: () {},
-                              child: const Text('Contact Support',
-                                  style: TextStyle(
-                                      color: AppColors.gold,
-                                      fontWeight: FontWeight.w600)),
-                            ),
-                          ],
-                        ),
-                      ),
+              // --- StickyActionBar ---
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+                  decoration: BoxDecoration(
+                    color: AppColors.background,
+                    border:
+                        Border(top: BorderSide(color: AppColors.borderSubtle2)),
+                    boxShadow: [
+                      BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.4),
+                          blurRadius: 12,
+                          offset: const Offset(0, -4)),
                     ],
                   ),
-                ),
-              ],
-            ),
-
-            // --- StickyActionBar ---
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
-                decoration: BoxDecoration(
-                  color: AppColors.background,
-                  border:
-                      Border(top: BorderSide(color: AppColors.borderSubtle2)),
-                  boxShadow: [
-                    BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.4),
-                        blurRadius: 12,
-                        offset: const Offset(0, -4)),
-                  ],
-                ),
-                child: AppButton(
-                  label: _actionLoading ? 'Loading...' : _stage.actionLabel,
-                  onPressed: _actionLoading ? null : _advance,
+                  child: AppButton(
+                    label: _actionLoading ? 'Loading...' : _currentActionLabel,
+                    onPressed: _actionLoading ? null : _advance,
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
-    ),
-  );
-}
+    );
+  }
 
   Widget _stageStepper() {
     const stages = _TripStage.values;
