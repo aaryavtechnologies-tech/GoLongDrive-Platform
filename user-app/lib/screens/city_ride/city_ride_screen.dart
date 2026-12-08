@@ -847,15 +847,16 @@ class _CityRideScreenState extends State<CityRideScreen> {
                                 try {
                                   final targetId =
                                       _activeMongoId ?? _activeBookingId;
-                                  if (targetId != null) {
-                                    await BookingService.cancelBooking(
-                                      targetId,
-                                      reason: selected,
-                                      details: selected == 'Other.'
-                                          ? customCtrl.text.trim()
-                                          : null,
-                                    );
+                                  if (targetId == null || targetId.isEmpty) {
+                                    throw StateError('City ride ID is missing.');
                                   }
+                                  await BookingService.cancelBooking(
+                                    targetId,
+                                    reason: selected,
+                                    details: selected == 'Other.'
+                                        ? customCtrl.text.trim()
+                                        : null,
+                                  );
                                   if (!mounted) return;
                                   if (ctx.mounted) Navigator.pop(ctx);
                                   _resetToBooking();

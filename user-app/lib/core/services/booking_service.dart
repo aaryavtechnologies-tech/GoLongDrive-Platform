@@ -222,30 +222,37 @@ class BookingService {
     required String reason,
     String? details,
   }) async {
-    // Record locally right away to suppress active banner immediately
-    markBookingCancelled(bookingId);
+    final payload = {
+      'reason': reason,
+      if (details != null && details.trim().isNotEmpty) 'details': details.trim(),
+    };
+    final response = await ApiClient.post(
+      '/customer/bookings/$bookingId/cancel',
+      body: payload,
+    );
 
-    try {
-      final payload = {
-        'reason': reason,
-        if (details != null && details.trim().isNotEmpty) 'details': details.trim(),
-      };
-      final response = await ApiClient.post('/customer/bookings/$bookingId/cancel', body: payload);
-      if (response.statusCode == 200) {
-        final body = jsonDecode(response.body);
-        return body['data'] ?? body;
-      } else {
-        // Fallback to PATCH if POST was not handled
-        final patchRes = await ApiClient.patch('/customer/bookings/$bookingId/cancel', body: payload);
-        if (patchRes.statusCode == 200) {
-          final body = jsonDecode(patchRes.body);
-          return body['data'] ?? body;
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      String message = 'Failed to cancel booking (${response.statusCode}).';
+      try {
+        final error = jsonDecode(response.body);
+        if (error is Map && error['message'] is String) {
+          message = error['message'] as String;
         }
-        final err = jsonDecode(patchRes.body);
-        throw Exception(err['message'] ?? 'Failed to cancel booking');
+      } on FormatException {
+        // Keep the HTTP status message when the server does not return JSON.
       }
-    } catch (e) {
-      rethrow;
+      throw Exception(message);
     }
+
+    final decoded = jsonDecode(response.body);
+    if (decoded is! Map) {
+      throw const FormatException('Cancel response was not a JSON object.');
+    }
+
+    await markBookingCancelled(bookingId);
+    final data = decoded['data'];
+    return data is Map<String, dynamic>
+        ? data
+        : Map<String, dynamic>.from(decoded);
   }
 }

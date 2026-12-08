@@ -341,19 +341,21 @@ class _DriverAssignedScreenState extends State<DriverAssignedScreen>
                                     setModalState(() => isSubmitting = true);
                                     try {
                                       final targetId = _mongoBookingId ?? _bookingId;
-                                      if (targetId != null) {
-                                        BookingService.markBookingCancelled(targetId);
-                                        final customDetails = selectedReason == 'Other.'
-                                            ? customController.text.trim()
-                                            : null;
-                                        await BookingService.cancelBooking(
-                                          targetId,
-                                          reason: selectedReason,
-                                          details: customDetails,
-                                        );
+                                      if (targetId == null || targetId.isEmpty) {
+                                        throw StateError('Booking ID is missing.');
                                       }
-                                      if (!mounted) return;
-                                      Navigator.of(bottomSheetContext).pop();
+                                      final customDetails = selectedReason == 'Other.'
+                                          ? customController.text.trim()
+                                          : null;
+                                      await BookingService.cancelBooking(
+                                        targetId,
+                                        reason: selectedReason,
+                                        details: customDetails,
+                                      );
+                                      if (!mounted || !context.mounted) return;
+                                      if (bottomSheetContext.mounted) {
+                                        Navigator.of(bottomSheetContext).pop();
+                                      }
                                       _cleanup();
                                       ScaffoldMessenger.of(context).showSnackBar(
                                         const SnackBar(
@@ -366,6 +368,9 @@ class _DriverAssignedScreenState extends State<DriverAssignedScreen>
                                         (route) => false,
                                       );
                                     } catch (e) {
+                                      if (!mounted || !context.mounted || !bottomSheetContext.mounted) {
+                                        return;
+                                      }
                                       setModalState(() => isSubmitting = false);
                                       ScaffoldMessenger.of(context).showSnackBar(
                                         SnackBar(

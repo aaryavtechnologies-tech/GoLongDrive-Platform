@@ -1033,16 +1033,19 @@ class _HomeScreenState extends State<HomeScreen>
     );
 
     if (confirm == true && mounted) {
-      await BookingService.markBookingCancelled(bId);
-      setState(() => _activeBooking = null);
       try {
         await BookingService.cancelBooking(bId, reason: 'Cancelled by customer from Home');
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Ride cancelled successfully.')),
-          );
-        }
-      } catch (_) {}
+        if (!mounted) return;
+        setState(() => _activeBooking = null);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Ride cancelled successfully.')),
+        );
+      } catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to cancel ride: $e')),
+        );
+      }
       _fetchRecentBookings();
     }
   }

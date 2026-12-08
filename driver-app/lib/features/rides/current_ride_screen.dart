@@ -433,13 +433,15 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
                                         },
                                       );
 
-                                      if (!mounted) return;
+                                      if (!mounted || !context.mounted) return;
                                       if (res.statusCode == 200 || res.statusCode == 201) {
                                         _isCancelled = true;
                                         _paymentSub?.cancel();
                                         _completeSub?.cancel();
                                         _cancelSub?.cancel();
-                                        Navigator.of(bottomSheetContext).pop();
+                                        if (bottomSheetContext.mounted) {
+                                          Navigator.of(bottomSheetContext).pop();
+                                        }
                                         ScaffoldMessenger.of(context).showSnackBar(
                                           const SnackBar(
                                             content: Text('Ride cancelled successfully.'),
@@ -462,6 +464,9 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
                                         );
                                       }
                                     } catch (e) {
+                                      if (!mounted || !context.mounted || !bottomSheetContext.mounted) {
+                                        return;
+                                      }
                                       setModalState(() => isSubmitting = false);
                                       ScaffoldMessenger.of(context).showSnackBar(
                                         SnackBar(

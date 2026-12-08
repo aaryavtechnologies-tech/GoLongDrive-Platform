@@ -1835,7 +1835,10 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
                                       : null,
                                 );
                                 if (!mounted) return;
-                                if (ctx.mounted) Navigator.pop(ctx);
+                                if (!ok && ctx.mounted) {
+                                  setModalState(() => submitting = false);
+                                }
+                                if (ok && ctx.mounted) Navigator.pop(ctx);
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(
                                     content: Text(ok

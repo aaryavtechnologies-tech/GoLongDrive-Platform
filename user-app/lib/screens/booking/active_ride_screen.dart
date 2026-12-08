@@ -41,6 +41,7 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
   bool _didNavigateToSummary = false;
   bool _isProcessingPayment = false;
   bool _isRideCancelled = false;
+  bool _isCancellingRide = false;
   Map<String, dynamic>? _rideDetails;
   String? _paymentRecordId;
   String? _razorpayOrderId;
@@ -503,6 +504,7 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
 
   void _handleRideCancelledByRemote(String cancelledBy, String reason) {
     if (_isRideCancelled || !mounted) return;
+    if (_isCancellingRide && cancelledBy.toLowerCase() == 'customer') return;
     _isRideCancelled = true;
     BookingService.markBookingCancelled(widget.bookingId);
     _cleanupAllResources();
@@ -787,6 +789,7 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
                                 ? null
                                 : () async {
                                     setModalState(() => isSubmitting = true);
+                                    _isCancellingRide = true;
                                     try {
                                       final targetId = widget.bookingId;
                                       final customDetails = selectedReason == 'Other.'
@@ -797,9 +800,12 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
                                         reason: selectedReason,
                                         details: customDetails,
                                       );
-                                      if (!mounted) return;
-                                      Navigator.of(bottomSheetContext).pop();
+                                      if (!mounted || !context.mounted) return;
+                                      _isRideCancelled = true;
                                       _cleanupAllResources();
+                                      if (bottomSheetContext.mounted) {
+                                        Navigator.of(bottomSheetContext).pop();
+                                      }
                                       ScaffoldMessenger.of(context).showSnackBar(
                                         const SnackBar(
                                           content: Text('Your ride has been cancelled.'),
@@ -811,6 +817,10 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
                                         (route) => false,
                                       );
                                     } catch (e) {
+                                      _isCancellingRide = false;
+                                      if (!mounted || !context.mounted || !bottomSheetContext.mounted) {
+                                        return;
+                                      }
                                       setModalState(() => isSubmitting = false);
                                       ScaffoldMessenger.of(context).showSnackBar(
                                         SnackBar(
