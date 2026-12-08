@@ -320,6 +320,19 @@ ThemeData buildDarkTheme() {
     dialogTheme: DialogThemeData(
       backgroundColor: AppColors.surfaceDark,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      surfaceTintColor: Colors.transparent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      titleTextStyle: const TextStyle(
+        color: AppColors.textPrimaryDark,
+        fontSize: 20,
+        fontWeight: FontWeight.w700,
+      ),
+      contentTextStyle: const TextStyle(
+        color: AppColors.textSecondaryDark,
+        fontSize: 15,
+        height: 1.45,
+      ),
+      actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
     ),
     snackBarTheme: SnackBarThemeData(
       backgroundColor: AppColors.surfaceAlt2Dark,
@@ -416,6 +429,19 @@ ThemeData buildLightTheme() {
     dialogTheme: DialogThemeData(
       backgroundColor: AppColors.surfaceLight,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      surfaceTintColor: Colors.transparent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      titleTextStyle: const TextStyle(
+        color: AppColors.textPrimaryLight,
+        fontSize: 20,
+        fontWeight: FontWeight.w700,
+      ),
+      contentTextStyle: const TextStyle(
+        color: AppColors.textSecondaryLight,
+        fontSize: 15,
+        height: 1.45,
+      ),
+      actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
     ),
     snackBarTheme: SnackBarThemeData(
       backgroundColor: AppColors.surfaceAlt2Light,

@@ -70,21 +70,30 @@ class AppButton extends StatelessWidget {
                         child: CircularProgressIndicator(
                             strokeWidth: 2.4, color: fg),
                       )
-                    : Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            label,
-                            style: TextStyle(
-                                color: fg,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 16),
-                          ),
-                          if (rightIcon != null) ...[
-                            const SizedBox(width: 8),
-                            rightIcon!,
+                    : Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                label,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: fg,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 16,
+                                ),
+                              ),
+                            ),
+                            if (rightIcon != null) ...[
+                              const SizedBox(width: 8),
+                              rightIcon!,
+                            ],
                           ],
-                        ],
+                        ),
                       ),
               ),
             ),

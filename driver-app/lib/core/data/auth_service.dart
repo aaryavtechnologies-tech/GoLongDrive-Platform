@@ -12,6 +12,7 @@ class AuthService {
   static const String _seenOnboardingKey = 'driver_seen_onboarding';
   static const String _refreshTokenKey = 'driver_refresh_token';
   static const FlutterSecureStorage _secureStorage = FlutterSecureStorage();
+  static final ValueNotifier<bool?> authState = ValueNotifier<bool?>(null);
   static Future<String?>? _refreshInProgress;
   static DateTime? _refreshUnavailableUntil;
   
@@ -20,6 +21,7 @@ class AuthService {
     await prefs.setString(_tokenKey, token);
     await _secureStorage.write(key: _tokenKey, value: token);
     _refreshUnavailableUntil = null;
+    authState.value = true;
   }
 
   static Future<void> saveRefreshTokenFromCookie(String? cookieHeader) async {
@@ -53,6 +55,11 @@ class AuthService {
       return token;
     }
     return null;
+  }
+
+  static Future<bool> hasRefreshToken() async {
+    final token = await _secureStorage.read(key: _refreshTokenKey);
+    return token != null && token.isNotEmpty;
   }
 
   static Future<String?> getAccessTokenForRequest() async {
@@ -192,10 +199,15 @@ class AuthService {
     await _secureStorage.delete(key: _userIdKey);
     await _secureStorage.delete(key: _refreshTokenKey);
     _refreshUnavailableUntil = null;
+    authState.value = false;
   }
 
   static Future<bool> isLoggedIn() async {
     final token = await getToken();
-    return token != null && token.isNotEmpty;
+    final loggedIn = token != null && token.isNotEmpty;
+    if (authState.value != loggedIn) {
+      authState.value = loggedIn;
+    }
+    return loggedIn;
   }
 }

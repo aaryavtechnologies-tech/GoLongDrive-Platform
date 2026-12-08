@@ -40,6 +40,8 @@ class _DashboardScreenState extends State<DashboardScreen>
   String? _profileImg;
   int _todayEarnings = 0;
   int _tripsToday = 0;
+  int _completedTrips = 0;
+  int _lifetimeEarnings = 0;
   dynamic _ongoingRide;
   dynamic _nextRide;
   List<dynamic> _recentTxns = [];
@@ -102,6 +104,11 @@ class _DashboardScreenState extends State<DashboardScreen>
     if (hour < 17) return 'Good Afternoon';
     if (hour < 21) return 'Good Evening';
     return 'Good Night';
+  }
+
+  int _readInt(dynamic value) {
+    if (value is num) return value.round();
+    return int.tryParse(value?.toString() ?? '') ?? 0;
   }
 
   /// Initialise socket and listen for incoming ride requests.
@@ -249,27 +256,29 @@ class _DashboardScreenState extends State<DashboardScreen>
       }
 
       final futures = await Future.wait([
-        ApiService.get('/driver/bookings/dashboard'),
         ApiService.get('/earnings/driver/dashboard'),
         ApiService.get('/driver/bookings/rides/current'),
       ]);
 
-      final dashboardRes = futures[0];
-      final earningsRes = futures[1];
-      final currentRideRes = futures[2];
-
-      if (dashboardRes.statusCode == 200) {
-        final d = jsonDecode(dashboardRes.body)['data'];
-        setState(() {
-          _tripsToday = d['stats']?['todayTrips'] ?? 0;
-        });
-      }
+      final earningsRes = futures[0];
+      final currentRideRes = futures[1];
 
       if (earningsRes.statusCode == 200) {
         final d = jsonDecode(earningsRes.body)['data'];
         setState(() {
-          _todayEarnings = (d['todayEarnings'] ?? 0).toInt();
-          _recentTxns = d['recentTransactions'] ?? [];
+          _todayEarnings = _readInt(
+            d['today']?['earnings'] ?? d['todayEarnings'],
+          );
+          _tripsToday = _readInt(d['today']?['ridesCount']);
+          _completedTrips = _readInt(
+            d['lifetime']?['ridesCount'] ?? _completedTrips,
+          );
+          _lifetimeEarnings = _readInt(
+            d['lifetime']?['netEarnings'] ??
+                d['lifetime']?['totalEarnings'],
+          );
+          final recentTransactions = d['recentTransactions'];
+          _recentTxns = recentTransactions is List ? recentTransactions : [];
         });
       }
 
@@ -358,84 +367,103 @@ class _DashboardScreenState extends State<DashboardScreen>
             children: [
               // --- Header Section ---
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(_greeting,
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _greeting,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                              fontSize: 14, color: AppColors.textSecondary)),
-                      const SizedBox(height: 4),
-                      Text(_driverName, style: AppText.cardHeadline),
-                    ],
-                  ),
-                  Row(
-                    children: [
-                      IconButton(
-                        icon:
-                            Icon(Icons.refresh, color: AppColors.textSecondary),
-                        onPressed: _onRefresh,
-                      ),
-                      InkWell(
-                        onTap: () => context.push('/tabs?tab=3'),
-                        borderRadius: BorderRadius.circular(22),
-                        child: Container(
-                          width: 44,
-                          height: 44,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            border: Border.all(color: AppColors.gold, width: 2),
-                            image: _profileImg != null
-                                ? DecorationImage(
-                                    image: NetworkImage(_profileImg!),
-                                    fit: BoxFit.cover)
-                                : null,
+                            fontSize: 14,
+                            color: AppColors.textSecondary,
                           ),
-                          child: _profileImg == null
-                              ? const Icon(Icons.person, color: AppColors.gold)
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          _driverName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppText.cardHeadline,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  IconButton(
+                    tooltip: 'Refresh dashboard',
+                    icon: Icon(Icons.refresh, color: AppColors.textSecondary),
+                    onPressed: _onRefresh,
+                  ),
+                  Tooltip(
+                    message: 'Open profile',
+                    child: InkWell(
+                      onTap: () => context.push('/tabs?tab=3'),
+                      borderRadius: BorderRadius.circular(22),
+                      child: Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(color: AppColors.gold, width: 2),
+                          image: _profileImg != null
+                              ? DecorationImage(
+                                  image: NetworkImage(_profileImg!),
+                                  fit: BoxFit.cover,
+                                )
                               : null,
                         ),
+                        child: _profileImg == null
+                            ? const Icon(Icons.person, color: AppColors.gold)
+                            : null,
                       ),
-                    ],
+                    ),
                   ),
                 ],
               ),
               const SizedBox(height: 24),
 
               // --- Online/Offline Toggle ---
-              // TODO: Backend - this needs to hit the 'update-status' endpoint
               Container(
                 padding: const EdgeInsets.all(20),
                 decoration: cardDecoration(radius: 24, context: context),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Row(
-                      children: [
-                        Container(
-                          width: 12,
-                          height: 12,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: _online
-                                ? AppColors.success
-                                : AppColors.textMuted,
+                    Expanded(
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 12,
+                            height: 12,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: _online
+                                  ? AppColors.success
+                                  : AppColors.textMuted,
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 12),
-                        Text(
-                          _online ? "You're Online" : "You're Offline",
-                          style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.textPrimary),
-                        ),
-                      ],
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              _online ? "You're Online" : "You're Offline",
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.textPrimary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                     Switch(
                       value: _online,
-                      activeColor: Colors.white,
+                      activeThumbColor: Colors.white,
                       activeTrackColor: AppColors.gold,
                       inactiveTrackColor: AppColors.divider,
                       onChanged: _toggleStatus,
@@ -461,8 +489,31 @@ class _DashboardScreenState extends State<DashboardScreen>
                     child: _statCard(
                       Icons.local_taxi,
                       AppColors.info,
-                      'Trips Today',
+                      'Completed Today',
                       '$_tripsToday',
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 24),
+
+              Row(
+                children: [
+                  Expanded(
+                    child: _statCard(
+                      Icons.account_balance_wallet_outlined,
+                      AppColors.success,
+                      'Lifetime Earnings',
+                      '₹$_lifetimeEarnings',
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: _statCard(
+                      Icons.verified_outlined,
+                      AppColors.info,
+                      'Completed Rides',
+                      '$_completedTrips',
                     ),
                   ),
                 ],
@@ -517,6 +568,8 @@ class _DashboardScreenState extends State<DashboardScreen>
                               (_ongoingRide ?? _nextRide)!['pickupLocation']
                                   ?['address'] ??
                               'Unknown',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                               fontWeight: FontWeight.w600,
                               color: AppColors.textPrimary),
@@ -524,6 +577,8 @@ class _DashboardScreenState extends State<DashboardScreen>
                         const SizedBox(height: 4),
                         Text(
                           '→  ${(_ongoingRide ?? _nextRide)!['dropAddress'] ?? (_ongoingRide ?? _nextRide)!['dropoffLocation']?['address'] ?? 'Unknown'}',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                               color: AppColors.textMuted, fontSize: 13),
                         ),
@@ -669,24 +724,48 @@ class _DashboardScreenState extends State<DashboardScreen>
               // --- Quick Actions ---
               Text('Quick Actions', style: AppText.sectionTitle),
               const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                      child: _quickAction(Icons.list_alt_rounded, 'Requests',
-                          () => context.push('/rides/available'))),
-                  const SizedBox(width: 12),
-                  Expanded(
-                      child: _quickAction(Icons.support_agent, 'Support',
-                          () => context.push('/profile/help'))),
-                  const SizedBox(width: 12),
-                  Expanded(
-                      child: _quickAction(Icons.receipt_long, 'History',
-                          () => context.push('/tabs?tab=1'))),
-                  const SizedBox(width: 12),
-                  Expanded(
-                      child: _quickAction(Icons.settings, 'Settings',
-                          () => context.push('/tabs?tab=3'))),
-                ],
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final actionWidth = (constraints.maxWidth - 12) / 2;
+                  return Wrap(
+                    spacing: 12,
+                    runSpacing: 12,
+                    children: [
+                      SizedBox(
+                        width: actionWidth,
+                        child: _quickAction(
+                          Icons.list_alt_rounded,
+                          'Requests',
+                          () => context.push('/rides/available'),
+                        ),
+                      ),
+                      SizedBox(
+                        width: actionWidth,
+                        child: _quickAction(
+                          Icons.support_agent,
+                          'Support',
+                          () => context.push('/profile/help'),
+                        ),
+                      ),
+                      SizedBox(
+                        width: actionWidth,
+                        child: _quickAction(
+                          Icons.receipt_long,
+                          'History',
+                          () => context.push('/tabs?tab=1'),
+                        ),
+                      ),
+                      SizedBox(
+                        width: actionWidth,
+                        child: _quickAction(
+                          Icons.settings,
+                          'Settings',
+                          () => context.push('/tabs?tab=3'),
+                        ),
+                      ),
+                    ],
+                  );
+                },
               ),
               const SizedBox(height: 24),
 
@@ -736,10 +815,18 @@ class _DashboardScreenState extends State<DashboardScreen>
                             ),
                             const SizedBox(width: 12),
                             Expanded(
-                              child: Text(txn['type'] ?? 'Ride Payment',
-                                  style: TextStyle(
-                                      fontSize: 14,
-                                      color: AppColors.textPrimary)),
+                              child: Text(
+                                txn['route'] ??
+                                    txn['bookingId'] ??
+                                    txn['type'] ??
+                                    'Ride Payment',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  color: AppColors.textPrimary,
+                                ),
+                              ),
                             ),
                             Text(
                               '₹${(txn['amount'] ?? 0).toInt()}',
@@ -793,16 +880,10 @@ class _DashboardScreenState extends State<DashboardScreen>
             ],
           ),
           SizedBox(height: 24),
-          SkeletonCard(),
-          SizedBox(height: 24),
           Row(
             children: [
               Expanded(child: SkeletonCard()),
-              SizedBox(width: 12),
-              Expanded(child: SkeletonCard()),
-              SizedBox(width: 12),
-              Expanded(child: SkeletonCard()),
-              SizedBox(width: 12),
+              SizedBox(width: 16),
               Expanded(child: SkeletonCard()),
             ],
           ),
@@ -830,14 +911,29 @@ class _DashboardScreenState extends State<DashboardScreen>
             child: Icon(icon, color: color, size: 20),
           ),
           const SizedBox(height: 12),
-          Text(value,
-              style: TextStyle(
+          SizedBox(
+            width: double.infinity,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                value,
+                maxLines: 1,
+                style: TextStyle(
                   fontSize: 24,
                   fontWeight: FontWeight.w800,
-                  color: AppColors.textPrimary)),
+                  color: AppColors.textPrimary,
+                ),
+              ),
+            ),
+          ),
           const SizedBox(height: 2),
-          Text(label,
-              style: TextStyle(fontSize: 13, color: AppColors.textSecondary)),
+          Text(
+            label,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+          ),
         ],
       ),
     );
@@ -854,11 +950,17 @@ class _DashboardScreenState extends State<DashboardScreen>
           children: [
             Icon(icon, color: AppColors.gold, size: 22),
             const SizedBox(height: 8),
-            Text(label,
-                style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.textPrimary)),
+            Text(
+              label,
+              maxLines: 2,
+              textAlign: TextAlign.center,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: AppColors.textPrimary,
+              ),
+            ),
           ],
         ),
       ),

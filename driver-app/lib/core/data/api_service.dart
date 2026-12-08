@@ -39,12 +39,20 @@ class ApiService {
     }
 
     final token = await AuthService.refreshAccessToken();
-    if (token == null || token.isEmpty) return response;
+    if (token == null || token.isEmpty) {
+      if (!await AuthService.hasRefreshToken()) {
+        await AuthService.clearAuth();
+      }
+      return response;
+    }
 
     response = await send({
       ...headers,
       'Authorization': 'Bearer $token',
     }).timeout(timeoutDuration);
+    if (response.statusCode == 401) {
+      await AuthService.clearAuth();
+    }
     return response;
   }
 

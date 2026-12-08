@@ -1,5 +1,6 @@
 import 'package:go_router/go_router.dart';
 
+import '../core/data/auth_service.dart';
 import '../features/splash/splash_screen.dart';
 import '../features/onboarding/onboarding_screen.dart';
 import '../features/auth/login_screen.dart';
@@ -57,6 +58,21 @@ import '../features/city_rides/city_rides_screen.dart';
 /// plain constructor field.
 final GoRouter appRouter = GoRouter(
   initialLocation: '/',
+  refreshListenable: AuthService.authState,
+  redirect: (context, state) async {
+    final loggedIn = await AuthService.isLoggedIn();
+    final location = state.matchedLocation;
+    final isPublicRoute = location == '/' ||
+        location == '/onboarding' ||
+        location == '/login' ||
+        location.startsWith('/auth/');
+
+    if (!loggedIn && !isPublicRoute) return '/login';
+    if (loggedIn && (location == '/login' || location == '/onboarding')) {
+      return '/tabs';
+    }
+    return null;
+  },
   routes: [
     GoRoute(path: '/', builder: (context, state) => const SplashScreen()),
     GoRoute(

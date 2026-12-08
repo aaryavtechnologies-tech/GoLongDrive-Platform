@@ -86,14 +86,34 @@ class _SplashScreenState extends State<SplashScreen>
         context: context,
         barrierDismissible: false,
         builder: (dialogContext) => AlertDialog(
-          title: const Text('Login required'),
+          icon: Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: AppColors.goldTint,
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              Icons.lock_person_rounded,
+              color: AppColors.gold,
+              size: 28,
+            ),
+          ),
+          title: const Text(
+            'Login to continue',
+            textAlign: TextAlign.center,
+          ),
           content: const Text(
-            'Please log in to continue using the driver app.',
+            'Sign in to access your driver dashboard, rides, and earnings.',
+            textAlign: TextAlign.center,
           ),
           actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('Go to Login'),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                icon: const Icon(Icons.login_rounded),
+                label: const Text('Go to Login'),
+              ),
             ),
           ],
         ),
