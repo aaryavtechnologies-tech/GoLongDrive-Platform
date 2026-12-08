@@ -1,18 +1,36 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import '../config/env_config.dart';
 
 class AuthService {
   static const String _tokenKey = 'driver_auth_token';
   static const String _userIdKey = 'driver_id';
   static const String _seenOnboardingKey = 'driver_seen_onboarding';
+  static const String _refreshTokenKey = 'driver_refresh_token';
   static const FlutterSecureStorage _secureStorage = FlutterSecureStorage();
+  static Future<String?>? _refreshInProgress;
+  static DateTime? _refreshUnavailableUntil;
   
   static Future<void> saveToken(String token) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_tokenKey, token);
-    try {
-      await _secureStorage.write(key: _tokenKey, value: token);
-    } catch (_) {}
+    await _secureStorage.write(key: _tokenKey, value: token);
+    _refreshUnavailableUntil = null;
+  }
+
+  static Future<void> saveRefreshTokenFromCookie(String? cookieHeader) async {
+    if (cookieHeader == null) return;
+    final match = RegExp(
+      r'(?:^|[,;]\s*)refreshToken=([^;,\s]+)',
+    ).firstMatch(cookieHeader);
+    final token = match?.group(1);
+    if (token != null && token.isNotEmpty) {
+      await _secureStorage.write(key: _refreshTokenKey, value: token);
+    }
   }
 
   static Future<void> saveUserId(String? userId) async {
@@ -29,13 +47,115 @@ class AuthService {
     String? token = prefs.getString(_tokenKey);
     if (token != null && token.isNotEmpty) return token;
 
-    try {
-      token = await _secureStorage.read(key: _tokenKey);
-      if (token != null && token.isNotEmpty) {
-        await prefs.setString(_tokenKey, token);
-        return token;
+    token = await _secureStorage.read(key: _tokenKey);
+    if (token != null && token.isNotEmpty) {
+      await prefs.setString(_tokenKey, token);
+      return token;
+    }
+    return null;
+  }
+
+  static Future<String?> getAccessTokenForRequest() async {
+    final token = await getToken();
+    if (token == null) return null;
+
+    final expiry = _tokenExpiry(token);
+    if (expiry == null ||
+        expiry.isAfter(DateTime.now().add(const Duration(minutes: 1)))) {
+      return token;
+    }
+
+    final now = DateTime.now();
+    if (_refreshUnavailableUntil?.isAfter(now) ?? false) return token;
+
+    final refreshedToken = await refreshAccessToken();
+    if (refreshedToken == null) {
+      if (_refreshUnavailableUntil == null ||
+          !_refreshUnavailableUntil!.isAfter(now)) {
+        _refreshUnavailableUntil = now.add(const Duration(seconds: 30));
       }
-    } catch (_) {}
+      return token;
+    }
+    return refreshedToken;
+  }
+
+  static DateTime? _tokenExpiry(String token) {
+    try {
+      final parts = token.split('.');
+      if (parts.length < 2) return null;
+      var payload = parts[1];
+      while (payload.length % 4 != 0) {
+        payload += '=';
+      }
+      final decoded = jsonDecode(utf8.decode(base64Url.decode(payload)));
+      final expiry = (decoded as Map<String, dynamic>)['exp'];
+      if (expiry is! num) return null;
+      return DateTime.fromMillisecondsSinceEpoch(
+        expiry.toInt() * 1000,
+        isUtc: true,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<String?> refreshAccessToken() {
+    final currentRefresh = _refreshInProgress;
+    if (currentRefresh != null) return currentRefresh;
+    if (_refreshUnavailableUntil?.isAfter(DateTime.now()) ?? false) {
+      return Future.value(null);
+    }
+
+    final refreshFuture = _performTokenRefresh();
+    _refreshInProgress = refreshFuture;
+    return refreshFuture.whenComplete(() {
+      if (identical(_refreshInProgress, refreshFuture)) {
+        _refreshInProgress = null;
+      }
+    });
+  }
+
+  static Future<String?> _performTokenRefresh() async {
+    final refreshToken = await _secureStorage.read(key: _refreshTokenKey);
+    if (refreshToken == null || refreshToken.isEmpty) {
+      _refreshUnavailableUntil =
+          DateTime.now().add(const Duration(seconds: 30));
+      return null;
+    }
+
+    final response = await http
+        .post(
+          Uri.parse('${EnvConfig.apiUrl}/auth/refresh-token'),
+          headers: const {'Content-Type': 'application/json'},
+          body: jsonEncode({'refreshToken': refreshToken}),
+        )
+        .timeout(const Duration(seconds: 30));
+
+    if (response.statusCode == 200) {
+      final body = jsonDecode(response.body) as Map<String, dynamic>;
+      final data = body['data'];
+      final token = data is Map ? data['accessToken'] : body['accessToken'];
+      if (token is! String || token.isEmpty) {
+        throw const FormatException(
+          'Token refresh response did not contain an access token.',
+        );
+      }
+      await saveToken(token);
+      _refreshUnavailableUntil = null;
+      return token;
+    }
+
+    if (response.statusCode == 401 || response.statusCode == 403) {
+      await clearAuth();
+    } else if (response.statusCode == 429) {
+      final retryAfter = int.tryParse(response.headers['retry-after'] ?? '') ??
+          int.tryParse(response.headers['ratelimit-reset'] ?? '') ??
+          60;
+      _refreshUnavailableUntil = DateTime.now().add(
+        Duration(seconds: retryAfter.clamp(1, 900).toInt()),
+      );
+    }
+    debugPrint('Access token refresh failed with status ${response.statusCode}.');
     return null;
   }
   
@@ -68,10 +188,10 @@ class AuthService {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_tokenKey);
     await prefs.remove(_userIdKey);
-    try {
-      await _secureStorage.delete(key: _tokenKey);
-      await _secureStorage.delete(key: _userIdKey);
-    } catch (_) {}
+    await _secureStorage.delete(key: _tokenKey);
+    await _secureStorage.delete(key: _userIdKey);
+    await _secureStorage.delete(key: _refreshTokenKey);
+    _refreshUnavailableUntil = null;
   }
 
   static Future<bool> isLoggedIn() async {

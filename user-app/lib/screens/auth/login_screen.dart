@@ -83,12 +83,14 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() => _isLoading = true);
 
     try {
-      await AuthService.login(enteredEmail, enteredPassword);
+      final loginProfile =
+          await AuthService.login(enteredEmail, enteredPassword);
       await _persistLoginChoice();
       if (!mounted) return;
 
       // Fetch profile immediately after login
       final userController = UserScope.of(context);
+      if (loginProfile != null) userController.setProfile(loginProfile);
       await userController.fetchProfile();
 
       if (!mounted) return;

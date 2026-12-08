@@ -165,7 +165,7 @@ class _DashboardScreenState extends State<DashboardScreen>
 
     _pushDriverLocationOnce();
     _locationHeartbeatTimer = Timer.periodic(
-      const Duration(seconds: 15),
+      const Duration(minutes: 1),
       (_) => _pushDriverLocationOnce(),
     );
   }
@@ -193,11 +193,13 @@ class _DashboardScreenState extends State<DashboardScreen>
           heading: pos.heading,
         );
       }
-      await ApiService.patch('/driver/location', body: {
-        'lat': pos.latitude,
-        'lng': pos.longitude,
-        'heading': pos.heading,
-      });
+      if (!SocketService.isConnected) {
+        await ApiService.patch('/driver/location', body: {
+          'lat': pos.latitude,
+          'lng': pos.longitude,
+          'heading': pos.heading,
+        });
+      }
     } catch (_) {}
   }
 

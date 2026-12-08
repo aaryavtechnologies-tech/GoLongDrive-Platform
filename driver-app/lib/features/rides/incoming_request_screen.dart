@@ -262,7 +262,7 @@ class _IncomingRequestScreenState extends State<IncomingRequestScreen>
     // ── FIXED BUG 8b: Backend sends estimatedDistance in km already ─────────
     final distanceKm = (b['estimatedDistance'] ?? 0).toDouble();
 
-    final paymentMethod = b['paymentMethod'] ?? 'Cash';
+    final paymentMethod = b['paymentMethod'] ?? 'Online';
     final vehicleType = b['vehicleType'] ?? 'N/A';
     final pickupDate = b['pickupDate'] != null
         ? DateTime.tryParse(b['pickupDate'].toString())
@@ -515,7 +515,10 @@ class _IncomingRequestScreenState extends State<IncomingRequestScreen>
                               Icon(Icons.account_balance_wallet_outlined,
                                   size: 14, color: AppColors.textMuted),
                               const SizedBox(width: 6),
-                              Text(paymentMethod,
+                              Text(
+                                paymentMethod.toString().toLowerCase() == 'cash'
+                                    ? 'Cash · Coming soon'
+                                    : paymentMethod.toString(),
                                   style: TextStyle(
                                       color: AppColors.textMuted,
                                       fontSize: 13)),

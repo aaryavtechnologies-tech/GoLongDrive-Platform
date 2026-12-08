@@ -12,7 +12,7 @@ class ApiService {
   static int _requestCounter = 0;
 
   static Future<Map<String, String>> _getHeaders({Map<String, String>? extraHeaders}) async {
-    final token = await AuthService.getToken();
+    final token = await AuthService.getAccessTokenForRequest();
     final headers = <String, String>{
       'Content-Type': 'application/json',
       'Accept': 'application/json',
@@ -24,6 +24,28 @@ class ApiService {
       headers.addAll(extraHeaders);
     }
     return headers;
+  }
+
+  static Future<http.Response> _sendWithTokenRefresh(
+    Uri url,
+    Map<String, String> headers,
+    Future<http.Response> Function(Map<String, String>) send,
+  ) async {
+    var response = await send(headers).timeout(timeoutDuration);
+    if (response.statusCode != 401 ||
+        headers['Authorization'] == null ||
+        _isSensitiveAuthEndpoint(url)) {
+      return response;
+    }
+
+    final token = await AuthService.refreshAccessToken();
+    if (token == null || token.isEmpty) return response;
+
+    response = await send({
+      ...headers,
+      'Authorization': 'Bearer $token',
+    }).timeout(timeoutDuration);
+    return response;
   }
 
   static String _prettyJson(dynamic data) {
@@ -45,6 +67,18 @@ class ApiService {
     return '${token.substring(0, 6)}...${token.substring(token.length - 4)}';
   }
 
+  static bool _isSensitiveAuthEndpoint(Uri url) {
+    const endpoints = [
+      '/driver/login',
+      '/driver/register',
+      '/driver/submit-registration',
+      '/driver/forgot-password',
+      '/driver/reset-password',
+      '/auth/refresh-token',
+    ];
+    return endpoints.any(url.path.endsWith);
+  }
+
   static void _logRequest(int id, String method, Uri url, Map<String, String> headers, dynamic body) {
     final authHeader = headers['Authorization'];
     final maskedAuth = authHeader != null ? 'Bearer ${_maskToken(authHeader.replaceFirst('Bearer ', ''))}' : 'None';
@@ -55,10 +89,14 @@ class ApiService {
     buffer.writeln('║ 🌐 URL:     $url');
     buffer.writeln('║ 🔑 AUTH:    $maskedAuth');
     if (body != null) {
-      buffer.writeln('║ 📦 BODY:');
-      final lines = _prettyJson(body).split('\n');
-      for (final line in lines) {
-        buffer.writeln('║    $line');
+      if (_isSensitiveAuthEndpoint(url)) {
+        buffer.writeln('║ 📦 BODY:    [redacted]');
+      } else {
+        buffer.writeln('║ 📦 BODY:');
+        final lines = _prettyJson(body).split('\n');
+        for (final line in lines) {
+          buffer.writeln('║    $line');
+        }
       }
     } else {
       buffer.writeln('║ 📦 BODY:    (empty)');
@@ -79,14 +117,18 @@ class ApiService {
     buffer.writeln('┌──────────────────────────────────────────────────────────────────────');
     buffer.writeln('│ $icon [API RESPONSE #$id] ($durationMs ms) -> $statusText');
     buffer.writeln('│ 🌐 URL:     $method $url');
-    buffer.writeln('│ 📄 BODY:');
-    try {
-      final lines = _prettyJson(response.body).split('\n');
-      for (final line in lines) {
-        buffer.writeln('│    $line');
+    if (_isSensitiveAuthEndpoint(url)) {
+      buffer.writeln('│ 📄 BODY:    [redacted]');
+    } else {
+      buffer.writeln('│ 📄 BODY:');
+      try {
+        final lines = _prettyJson(response.body).split('\n');
+        for (final line in lines) {
+          buffer.writeln('│    $line');
+        }
+      } catch (_) {
+        buffer.writeln('│    ${response.body}');
       }
-    } catch (_) {
-      buffer.writeln('│    ${response.body}');
     }
     buffer.write('└──────────────────────────────────────────────────────────────────────');
 
@@ -127,7 +169,11 @@ class ApiService {
 
     final stopwatch = Stopwatch()..start();
     try {
-      final response = await http.get(url, headers: headers).timeout(timeoutDuration);
+      final response = await _sendWithTokenRefresh(
+        url,
+        headers,
+        (requestHeaders) => http.get(url, headers: requestHeaders),
+      );
       stopwatch.stop();
       _logResponse(id, 'GET', url, response, stopwatch.elapsedMilliseconds);
       return response;
@@ -146,11 +192,16 @@ class ApiService {
 
     final stopwatch = Stopwatch()..start();
     try {
-      final response = await http.post(
+      final encodedBody = body != null ? jsonEncode(body) : null;
+      final response = await _sendWithTokenRefresh(
         url,
-        headers: headers,
-        body: body != null ? jsonEncode(body) : null,
-      ).timeout(timeoutDuration);
+        headers,
+        (requestHeaders) => http.post(
+          url,
+          headers: requestHeaders,
+          body: encodedBody,
+        ),
+      );
       stopwatch.stop();
       _logResponse(id, 'POST', url, response, stopwatch.elapsedMilliseconds);
       return response;
@@ -169,11 +220,16 @@ class ApiService {
 
     final stopwatch = Stopwatch()..start();
     try {
-      final response = await http.patch(
+      final encodedBody = body != null ? jsonEncode(body) : null;
+      final response = await _sendWithTokenRefresh(
         url,
-        headers: headers,
-        body: body != null ? jsonEncode(body) : null,
-      ).timeout(timeoutDuration);
+        headers,
+        (requestHeaders) => http.patch(
+          url,
+          headers: requestHeaders,
+          body: encodedBody,
+        ),
+      );
       stopwatch.stop();
       _logResponse(id, 'PATCH', url, response, stopwatch.elapsedMilliseconds);
       return response;
@@ -192,11 +248,16 @@ class ApiService {
 
     final stopwatch = Stopwatch()..start();
     try {
-      final response = await http.put(
+      final encodedBody = body != null ? jsonEncode(body) : null;
+      final response = await _sendWithTokenRefresh(
         url,
-        headers: headers,
-        body: body != null ? jsonEncode(body) : null,
-      ).timeout(timeoutDuration);
+        headers,
+        (requestHeaders) => http.put(
+          url,
+          headers: requestHeaders,
+          body: encodedBody,
+        ),
+      );
       stopwatch.stop();
       _logResponse(id, 'PUT', url, response, stopwatch.elapsedMilliseconds);
       return response;
@@ -215,11 +276,16 @@ class ApiService {
 
     final stopwatch = Stopwatch()..start();
     try {
-      final response = await http.delete(
+      final encodedBody = body != null ? jsonEncode(body) : null;
+      final response = await _sendWithTokenRefresh(
         url,
-        headers: headers,
-        body: body != null ? jsonEncode(body) : null,
-      ).timeout(timeoutDuration);
+        headers,
+        (requestHeaders) => http.delete(
+          url,
+          headers: requestHeaders,
+          body: encodedBody,
+        ),
+      );
       stopwatch.stop();
       _logResponse(id, 'DELETE', url, response, stopwatch.elapsedMilliseconds);
       return response;

@@ -1,9 +1,8 @@
 // lib/models/payment_method.dart
 import 'package:flutter/material.dart';
 
-/// Kinds of payment method the rider can save/use. `cash` is always
-/// implicitly available and is never added/removed by the user — it's
-/// injected once by the screen, not stored in the backend list.
+/// Kinds of online payment methods the rider can save. Cash is shown as a
+/// coming-soon placeholder and cannot be selected.
 enum PaymentMethodType { card, upi, cash }
 
 extension PaymentMethodTypeInfo on PaymentMethodType {

@@ -101,7 +101,6 @@ class _LoginScreenState extends State<LoginScreen> {
       );
 
       debugPrint('<<< API RESPONSE: ${response.statusCode}');
-      debugPrint('<<< BODY: ${response.body}');
 
       if (!mounted) return;
       setState(() => _isLoading = false);
@@ -114,6 +113,9 @@ class _LoginScreenState extends State<LoginScreen> {
 
         if (token != null && token.toString().isNotEmpty) {
           await AuthService.saveToken(token.toString());
+          await AuthService.saveRefreshTokenFromCookie(
+            response.headers['set-cookie'],
+          );
           if (userId.isNotEmpty) {
             await AuthService.saveUserId(userId);
           }

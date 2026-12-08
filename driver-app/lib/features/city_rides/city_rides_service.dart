@@ -15,6 +15,7 @@ class CityRidesService {
   final ValueNotifier<List<CityRideRequest>> completedRides = ValueNotifier([]);
 
   bool _initialized = false;
+  bool _refreshingCurrentRide = false;
   static const String _completedRidesKey = 'golongdrive_completed_city_rides';
 
   Future<void> initialize() async {
@@ -36,6 +37,8 @@ class CityRidesService {
 
   /// Check if the driver already has an active city ride on the backend
   Future<void> refreshCurrentActiveCityRide() async {
+    if (_refreshingCurrentRide) return;
+    _refreshingCurrentRide = true;
     try {
       final token = await AuthService.getToken();
       if (token == null || token.isEmpty) return;
@@ -64,6 +67,8 @@ class CityRidesService {
       }
     } catch (e) {
       debugPrint('Could not fetch current city ride: $e');
+    } finally {
+      _refreshingCurrentRide = false;
     }
   }
 
@@ -137,7 +142,7 @@ class CityRidesService {
         tripDistanceKm: 5.6,
         tripDurationMin: 18,
         estimatedFare: 195.0,
-        paymentMethod: 'Cash',
+        paymentMethod: 'Online',
         ridePin: '3159',
         createdAt: now.subtract(const Duration(minutes: 2)),
       ),
@@ -159,7 +164,7 @@ class CityRidesService {
         tripDistanceKm: 6.8,
         tripDurationMin: 22,
         estimatedFare: 240.0,
-        paymentMethod: 'Cash',
+        paymentMethod: 'Online',
         ridePin: '7724',
         createdAt: now.subtract(const Duration(minutes: 4)),
       ),
@@ -225,7 +230,7 @@ class CityRidesService {
         tripDistanceKm: 3.4,
         tripDurationMin: 12,
         estimatedFare: 145.0,
-        paymentMethod: 'Cash',
+        paymentMethod: 'Online',
         ridePin: '5307',
         createdAt: now.subtract(const Duration(minutes: 11)),
       ),
@@ -370,13 +375,15 @@ class CityRidesService {
     return true;
   }
 
-  Future<CityRideRequest?> completeCurrentRide({bool cashCollected = true}) async {
+  Future<CityRideRequest?> completeCurrentRide() async {
     final current = activeRide.value;
-    if (current == null) return null;
+    if (current == null || current.paymentStatus.toLowerCase() != 'paid') {
+      return null;
+    }
 
     final completed = current.copyWith(
       status: CityRideStatus.completed,
-      paymentMethod: cashCollected ? 'Cash' : current.paymentMethod,
+      paymentMethod: 'Online',
       paymentStatus: 'Paid',
       completedAt: DateTime.now(),
     );
@@ -386,7 +393,7 @@ class CityRidesService {
       if (!current.isDemo) {
         final response = await ApiService.post(
           '/driver/bookings/rides/${current.id}/complete',
-          body: {'cashCollected': cashCollected},
+          body: {'cashCollected': false},
         );
         if (response.statusCode < 200 || response.statusCode >= 300) {
           return null;

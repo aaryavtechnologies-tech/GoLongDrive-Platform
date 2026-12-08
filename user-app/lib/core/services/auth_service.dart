@@ -1,22 +1,163 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../data/api_client.dart';
 
+class AuthServiceException implements Exception {
+  const AuthServiceException(this.statusCode, this.message);
+
+  final int statusCode;
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 class AuthService {
   static String get baseUrl => ApiClient.baseUrl;
   static const String _tokenKey = 'auth_token';
+  static const String _refreshTokenKey = 'auth_refresh_token';
+  static const FlutterSecureStorage _secureStorage = FlutterSecureStorage();
+  static Future<String?>? _refreshInProgress;
+  static DateTime? _refreshUnavailableUntil;
 
   /// Saves the token to local storage
   static Future<void> _saveToken(String token) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_tokenKey, token);
+    await _secureStorage.write(key: _tokenKey, value: token);
+    _refreshUnavailableUntil = null;
+  }
+
+  static Future<void> saveRefreshTokenFromCookie(String? cookieHeader) async {
+    if (cookieHeader == null) return;
+    final match = RegExp(
+      r'(?:^|[,;]\s*)refreshToken=([^;,\s]+)',
+    ).firstMatch(cookieHeader);
+    final token = match?.group(1);
+    if (token != null && token.isNotEmpty) {
+      await _secureStorage.write(key: _refreshTokenKey, value: token);
+    }
   }
 
   /// Retrieves the stored token
   static Future<String?> getToken() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_tokenKey);
+    final token = prefs.getString(_tokenKey);
+    if (token != null && token.isNotEmpty) return token;
+
+    final secureToken = await _secureStorage.read(key: _tokenKey);
+    if (secureToken != null && secureToken.isNotEmpty) {
+      await prefs.setString(_tokenKey, secureToken);
+      return secureToken;
+    }
+    return null;
+  }
+
+  static Future<String?> getAccessTokenForRequest() async {
+    final token = await getToken();
+    if (token == null) return null;
+
+    final expiry = _tokenExpiry(token);
+    if (expiry == null ||
+        expiry.isAfter(DateTime.now().add(const Duration(minutes: 1)))) {
+      return token;
+    }
+
+    final now = DateTime.now();
+    if (_refreshUnavailableUntil?.isAfter(now) ?? false) return token;
+
+    final refreshedToken = await refreshAccessToken();
+    if (refreshedToken == null) {
+      if (_refreshUnavailableUntil == null ||
+          !_refreshUnavailableUntil!.isAfter(now)) {
+        _refreshUnavailableUntil = now.add(const Duration(seconds: 30));
+      }
+      return token;
+    }
+    return refreshedToken;
+  }
+
+  static DateTime? _tokenExpiry(String token) {
+    try {
+      final parts = token.split('.');
+      if (parts.length < 2) return null;
+      var payload = parts[1];
+      while (payload.length % 4 != 0) {
+        payload += '=';
+      }
+      final decoded = jsonDecode(utf8.decode(base64Url.decode(payload)));
+      final expiry = (decoded as Map<String, dynamic>)['exp'];
+      if (expiry is! num) return null;
+      return DateTime.fromMillisecondsSinceEpoch(
+        expiry.toInt() * 1000,
+        isUtc: true,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<String?> refreshAccessToken() {
+    final currentRefresh = _refreshInProgress;
+    if (currentRefresh != null) return currentRefresh;
+    if (_refreshUnavailableUntil?.isAfter(DateTime.now()) ?? false) {
+      return Future.value(null);
+    }
+
+    final refreshFuture = _performTokenRefresh();
+    _refreshInProgress = refreshFuture;
+    return refreshFuture.whenComplete(() {
+      if (identical(_refreshInProgress, refreshFuture)) {
+        _refreshInProgress = null;
+      }
+    });
+  }
+
+  static Future<String?> _performTokenRefresh() async {
+    final refreshToken = await _secureStorage.read(key: _refreshTokenKey);
+    if (refreshToken == null || refreshToken.isEmpty) {
+      _refreshUnavailableUntil =
+          DateTime.now().add(const Duration(seconds: 30));
+      return null;
+    }
+
+    final response = await http
+        .post(
+          Uri.parse('$baseUrl/auth/refresh-token'),
+          headers: const {'Content-Type': 'application/json'},
+          body: jsonEncode({'refreshToken': refreshToken}),
+        )
+        .timeout(const Duration(seconds: 30));
+
+    if (response.statusCode == 200) {
+      final body = jsonDecode(response.body) as Map<String, dynamic>;
+      final data = body['data'];
+      final token = data is Map ? data['accessToken'] : body['accessToken'];
+      if (token is! String || token.isEmpty) {
+        throw const FormatException(
+          'Token refresh response did not contain an access token.',
+        );
+      }
+      await _saveToken(token);
+      _refreshUnavailableUntil = null;
+      return token;
+    }
+
+    if (response.statusCode == 401 || response.statusCode == 403) {
+      await logout();
+    } else if (response.statusCode == 429) {
+      final retryAfter = int.tryParse(response.headers['retry-after'] ?? '') ??
+          int.tryParse(response.headers['ratelimit-reset'] ?? '') ??
+          60;
+      _refreshUnavailableUntil = DateTime.now().add(
+        Duration(seconds: retryAfter.clamp(1, 900).toInt()),
+      );
+    }
+    debugPrint('Access token refresh failed with status ${response.statusCode}.');
+    return null;
   }
 
   /// Extracts the user's _id from the stored JWT token.
@@ -44,6 +185,9 @@ class AuthService {
   static Future<void> logout() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_tokenKey);
+    await _secureStorage.delete(key: _tokenKey);
+    await _secureStorage.delete(key: _refreshTokenKey);
+    _refreshUnavailableUntil = null;
   }
 
   /// Extracts error message from response or generic text
@@ -90,12 +234,13 @@ class AuthService {
       return {};
     } else {
       final errorMsg = _extractErrorMessage(response);
-      throw Exception(errorMsg);
+      throw AuthServiceException(response.statusCode, errorMsg);
     }
   }
 
   /// Login a user
-  static Future<void> login(String email, String password) async {
+  static Future<Map<String, dynamic>?> login(
+      String email, String password) async {
     final response = await ApiClient.post('/customer/login', body: {
       'email': email,
       'password': password,
@@ -103,11 +248,19 @@ class AuthService {
     
     if (response.statusCode == 200 || response.statusCode == 201) {
       final body = jsonDecode(response.body);
-      if (body['data'] != null && body['data']['accessToken'] != null) {
-        await _saveToken(body['data']['accessToken']);
-      } else if (body['accessToken'] != null) {
-        await _saveToken(body['accessToken']);
+      final data = body['data'] is Map<String, dynamic>
+          ? body['data'] as Map<String, dynamic>
+          : body as Map<String, dynamic>;
+      final token = data['accessToken'];
+      if (token is! String || token.isEmpty) {
+        throw const FormatException('Login response did not contain an access token.');
       }
+      await _saveToken(token);
+      await saveRefreshTokenFromCookie(response.headers['set-cookie']);
+      final customer = data['customer'];
+      return customer is Map
+          ? Map<String, dynamic>.from(customer)
+          : null;
     } else {
       final errorMsg = _extractErrorMessage(response);
       throw Exception(errorMsg);
@@ -125,11 +278,12 @@ class AuthService {
 
     if (response.statusCode == 200 || response.statusCode == 201) {
       final body = jsonDecode(response.body);
-      if (body['data'] != null && body['data']['accessToken'] != null) {
-        await _saveToken(body['data']['accessToken']);
-      } else if (body['accessToken'] != null) {
-        await _saveToken(body['accessToken']);
-      }
+      final data = body['data'] is Map<String, dynamic>
+          ? body['data'] as Map<String, dynamic>
+          : body as Map<String, dynamic>;
+      final token = data['accessToken'];
+      if (token is String && token.isNotEmpty) await _saveToken(token);
+      await saveRefreshTokenFromCookie(response.headers['set-cookie']);
     } else {
       final errorMsg = _extractErrorMessage(response);
       throw Exception(errorMsg);

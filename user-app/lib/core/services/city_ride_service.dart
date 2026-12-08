@@ -350,10 +350,4 @@ class CityRideService {
     throw Exception('Failed to re-request driver');
   }
 
-  static Future<void> selectCashPayment(String bookingId) async {
-    final res = await ApiClient.post('/city-rides/$bookingId/pay-cash');
-    if (res.statusCode < 200 || res.statusCode >= 300) {
-      throw Exception('Failed to select cash payment');
-    }
-  }
 }

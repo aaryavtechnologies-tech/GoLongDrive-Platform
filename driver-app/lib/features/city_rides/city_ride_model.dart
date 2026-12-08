@@ -198,7 +198,7 @@ class CityRideRequest {
       tripDistanceKm: (json['tripDistanceKm'] as num?)?.toDouble() ?? 4.5,
       tripDurationMin: json['tripDurationMin'] ?? 15,
       estimatedFare: (json['estimatedFare'] as num?)?.toDouble() ?? 150.0,
-      paymentMethod: json['paymentMethod'] ?? 'Cash',
+      paymentMethod: json['paymentMethod'] ?? 'Online',
       paymentStatus: json['paymentStatus'] ?? 'Pending',
       ridePin: json['ridePin'] ?? '1234',
       createdAt: json['createdAt'] != null
@@ -283,7 +283,7 @@ class CityRideRequest {
       tripDistanceKm: number(json['estimatedDistance'] ?? json['distance']),
       tripDurationMin: wholeNumber(json['tripDurationMin']),
       estimatedFare: number(json['finalFare'] ?? json['estimatedFare']),
-      paymentMethod: (json['paymentMethod'] ?? 'Cash').toString(),
+      paymentMethod: (json['paymentMethod'] ?? 'Online').toString(),
       paymentStatus: (json['paymentStatus'] ?? 'Pending').toString(),
       // Live PINs are verified by the backend and must never be exposed here.
       ridePin: '',

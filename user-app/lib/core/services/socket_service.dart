@@ -92,7 +92,7 @@ class UserSocketService {
   static Future<void> init() async {
     if (_socket != null && _socket!.connected) return;
 
-    final token = await AuthService.getToken();
+    final token = await AuthService.getAccessTokenForRequest();
     final customerId = await AuthService.getUserId();
 
     if (token == null || customerId == null) {

@@ -30,12 +30,12 @@ class _SplashScreenState extends State<SplashScreen> {
 
     try {
       final token = await AuthService.getToken();
+      if (!mounted) return;
       debugPrint('📱 [SplashScreen] Auth token present: ${token != null}');
 
       if (token != null) {
+        final userController = UserScope.of(context);
         try {
-          if (!mounted) return;
-          final userController = UserScope.of(context);
           await userController.fetchProfile();
 
           if (mounted && userController.isLoggedIn) {
@@ -53,9 +53,25 @@ class _SplashScreenState extends State<SplashScreen> {
             }
             return;
           }
-        } catch (e) {
-          debugPrint('⚠️ [SplashScreen] Error loading user profile: $e. Clearing token.');
+
+          if (userController.lastErrorStatusCode != 401 &&
+              userController.lastErrorStatusCode != 403) {
+            if (!mounted) return;
+            Navigator.of(context).pushReplacementNamed(AppRoutes.home);
+            return;
+          }
+
           await AuthService.logout();
+        } catch (e) {
+          debugPrint('⚠️ [SplashScreen] Error loading user profile: $e');
+          if (userController.lastErrorStatusCode == 401 ||
+              userController.lastErrorStatusCode == 403) {
+            await AuthService.logout();
+          } else {
+            if (!mounted) return;
+            Navigator.of(context).pushReplacementNamed(AppRoutes.home);
+            return;
+          }
         }
       }
     } catch (e) {

@@ -33,6 +33,7 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
   StreamSubscription? _driverLocationSub;
   StreamSubscription? _rideCancelledSub;
   Timer? _statusPollTimer;
+  bool _isFetchingRideDetails = false;
 
   late Razorpay _razorpay;
   bool _isPaymentPending = false;
@@ -99,11 +100,12 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
     UserSocketService.joinRide(widget.bookingId);
     _fetchRideDetails();
 
-    // Polling fallback to guarantee payment sheet opens even if socket drops
-    _statusPollTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+    // Socket events drive ride updates; this is a low-frequency fallback.
+    _statusPollTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       if (mounted &&
           (!_isPaymentPending ||
-              (_isPaymentReceived && _isCityOrShortRide))) {
+              (_isPaymentReceived && _isCityOrShortRide)) &&
+          !_isFetchingRideDetails) {
         _fetchRideDetails();
       }
     });
@@ -186,6 +188,8 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
   }
 
   Future<void> _fetchRideDetails() async {
+    if (_isFetchingRideDetails) return;
+    _isFetchingRideDetails = true;
     try {
       final details = await BookingService.getRideDetails(widget.bookingId);
       if (mounted) {
@@ -231,12 +235,16 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
       }
     } catch (e) {
       debugPrint('Error fetching ride details: $e');
+    } finally {
+      _isFetchingRideDetails = false;
     }
   }
 
   void _showRideSummary() {
     if (!mounted || _didNavigateToSummary) return;
     _didNavigateToSummary = true;
+    _statusPollTimer?.cancel();
+    _statusPollTimer = null;
     Navigator.of(context)
         .pushReplacementNamed('/ride-summary', arguments: widget.bookingId);
   }

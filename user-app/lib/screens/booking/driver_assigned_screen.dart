@@ -4,7 +4,7 @@
 //
 // Strategy:
 //  1. Primary: Listen for `booking:driver_assigned` socket event (instant)
-//  2. Fallback: Poll `GET /rides/:bookingId` every 5 seconds
+//  2. Fallback: Poll `GET /rides/:bookingId` every 15 seconds
 //  3. Timeout: After 10 minutes show "No driver found" message
 //
 // When a driver is assigned → navigate to /boarding-pass.
@@ -37,6 +37,7 @@ class _DriverAssignedScreenState extends State<DriverAssignedScreen>
   bool _driverFound = false;
   bool _timedOut = false;
   bool _noDriverAvailable = false;
+  bool _isPolling = false;
   Map<String, dynamic>? _driverData;
 
   // ── Timers / subscriptions ─────────────────────────────────────────────────
@@ -84,7 +85,8 @@ class _DriverAssignedScreenState extends State<DriverAssignedScreen>
     });
 
     // Fallback: poll every 5 seconds
-    _pollTimer = Timer.periodic(const Duration(seconds: 5), (_) => _pollStatus());
+    _pollTimer =
+        Timer.periodic(const Duration(seconds: 15), (_) => _pollStatus());
 
     // Overall timeout: 90 seconds. If backend fallback fails after 60 seconds, 
     // we show the timeout state here.
@@ -117,7 +119,10 @@ class _DriverAssignedScreenState extends State<DriverAssignedScreen>
 
   /// Poll the booking status from the API
   Future<void> _pollStatus() async {
-    if (_driverFound || _timedOut || _mongoBookingId == null) return;
+    if (_driverFound || _timedOut || _mongoBookingId == null || _isPolling) {
+      return;
+    }
+    _isPolling = true;
     try {
       final result = await BookingService.getRideDetails(_mongoBookingId!);
       final status = result['rideStatus']?.toString() ?? '';
@@ -130,6 +135,8 @@ class _DriverAssignedScreenState extends State<DriverAssignedScreen>
       }
     } catch (e) {
       debugPrint('DriverAssignedScreen poll error: $e');
+    } finally {
+      _isPolling = false;
     }
   }
 

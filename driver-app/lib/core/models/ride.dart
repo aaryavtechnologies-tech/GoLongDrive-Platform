@@ -63,7 +63,7 @@ class Ride {
     required this.dateTime,
     required this.vehicleModel,
     required this.vehicleNumber,
-    this.paymentMethod = 'Cash',
+    this.paymentMethod = 'Online',
     this.paymentStatus = 'Pending',
     this.pickupLat,
     this.pickupLng,

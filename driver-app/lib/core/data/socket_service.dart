@@ -55,7 +55,7 @@ class SocketService {
   static Stream<Map<String, dynamic>> get onRideCancelled =>
       _rideCancelledController.stream;
 
-  /// Emits when customer selects Cash payment after city ride ends
+  /// Emits when a customer selects a payment mode after a city ride ends.
   static final StreamController<Map<String, dynamic>> _cityPaymentModeController =
       StreamController.broadcast();
   static Stream<Map<String, dynamic>> get onCityPaymentModeSelected =>
@@ -84,7 +84,7 @@ class SocketService {
     _isInitializing = true;
 
     try {
-      final token = await AuthService.getToken();
+      final token = await AuthService.getAccessTokenForRequest();
       final driverId = await AuthService.getUserId();
 
     if (token == null || driverId == null) {

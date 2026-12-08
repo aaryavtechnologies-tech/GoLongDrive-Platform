@@ -84,14 +84,18 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
         if (!mounted || active == null) return;
         final incId = (data['bookingId'] ?? data['_id'])?.toString();
         if (incId == null || incId == active.id || incId == active.bookingId) {
+          final paymentMethod =
+              data['paymentMethod']?.toString() ?? 'Online';
           _service.updatePaymentModeFromSocket(
-            data['paymentMethod']?.toString() ?? 'Cash',
+            paymentMethod,
           );
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
                 content: Text(
-                  'Passenger selected ${data['paymentMethod'] ?? 'Cash'} payment',
+                  paymentMethod.toLowerCase() == 'cash'
+                      ? 'Cash payments are coming soon. The passenger must pay online.'
+                      : 'Passenger selected online payment.',
                 ),
                 backgroundColor: AppColors.gold,
               ),
@@ -111,9 +115,14 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
       SocketService.joinRide(active.id);
       if (active.bookingId.isNotEmpty) SocketService.joinRide(active.bookingId);
       _startGpsStream(active);
-      _syncTimer ??= Timer.periodic(const Duration(seconds: 5), (_) {
-        _service.refreshCurrentActiveCityRide();
-      });
+      if (active.status == CityRideStatus.awaitingPayment) {
+        _syncTimer ??= Timer.periodic(const Duration(minutes: 1), (_) {
+          _service.refreshCurrentActiveCityRide();
+        });
+      } else {
+        _syncTimer?.cancel();
+        _syncTimer = null;
+      }
     } else {
       _stopGpsStream();
       _syncTimer?.cancel();
@@ -489,7 +498,9 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text(
-                          req.paymentMethod.toUpperCase(),
+                          req.paymentMethod.toLowerCase() == 'cash'
+                              ? 'CASH · COMING SOON'
+                              : req.paymentMethod.toUpperCase(),
                           style: const TextStyle(
                             fontSize: 10,
                             fontWeight: FontWeight.w800,
@@ -804,7 +815,7 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
                       if (activeRide.status == CityRideStatus.inProgress)
                         _buildOngoingRideSection(activeRide),
 
-                      // Step 4: Awaiting Payment (Cash or Online)
+                      // Step 4: Awaiting Online Payment
                       if (activeRide.status == CityRideStatus.awaitingPayment)
                         _buildAwaitingPaymentSection(activeRide),
                     ],
@@ -827,7 +838,7 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
       CityRideStatus.accepted => 'Heading to Pickup',
       CityRideStatus.arrived => 'Arrived at Pickup',
       CityRideStatus.inProgress => 'Trip in Progress',
-      CityRideStatus.awaitingPayment => 'Collect Payment',
+      CityRideStatus.awaitingPayment => 'Awaiting Online Payment',
       CityRideStatus.completed => 'Trip Completed',
       CityRideStatus.cancelled => 'Trip Cancelled',
     };
@@ -862,7 +873,7 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
         bg = Colors.amber.withValues(alpha: 0.15);
         fg = Colors.amber.shade900;
         icon = Icons.payments_rounded;
-        text = 'Trip Ended · Waiting for Cash or Online payment';
+        text = 'Trip Ended · Waiting for online payment';
         break;
       case CityRideStatus.completed:
         bg = AppColors.success.withValues(alpha: 0.12);
@@ -1103,7 +1114,8 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
                 ),
               ),
               Text(
-                '₹${ride.estimatedFare.toStringAsFixed(0)} (${ride.paymentMethod})',
+                '₹${ride.estimatedFare.toStringAsFixed(0)} '
+                '(${ride.paymentMethod.toLowerCase() == 'cash' ? 'Cash · Coming soon' : ride.paymentMethod})',
                 style: const TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.w800,
@@ -1543,15 +1555,17 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  ride.paymentMethod == 'Cash'
-                      ? 'COLLECT CASH FROM RIDER'
-                      : 'PAID ONLINE / UPI',
+                  ride.paymentStatus.toLowerCase() == 'paid'
+                      ? 'PAID ONLINE / UPI'
+                      : ride.paymentMethod.toLowerCase() == 'cash'
+                          ? 'CASH · COMING SOON'
+                          : 'ONLINE PAYMENT PENDING',
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w800,
-                    color: ride.paymentMethod == 'Cash'
-                        ? Colors.amber.shade800
-                        : AppColors.success,
+                    color: ride.paymentStatus.toLowerCase() == 'paid'
+                        ? AppColors.success
+                        : Colors.amber.shade800,
                     letterSpacing: 0.8,
                   ),
                 ),
@@ -1724,16 +1738,14 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
           const Icon(Icons.payments_rounded, color: Colors.amber, size: 36),
           const SizedBox(height: 10),
           Text(
-            'Collect ₹${ride.estimatedFare.toStringAsFixed(0)}',
+            'Fare ₹${ride.estimatedFare.toStringAsFixed(0)}',
             style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900),
           ),
           const SizedBox(height: 6),
           Text(
             ride.paymentStatus.toLowerCase() == 'paid'
                 ? 'Razorpay payment received. Complete the ride below.'
-                : ride.paymentMethod.toLowerCase() == 'online'
-                    ? 'Waiting for passenger to pay online via Razorpay (or collect cash below).'
-                    : 'Passenger selected Cash payment. Tap below once you receive ₹${ride.estimatedFare.toStringAsFixed(0)}.',
+                : 'Waiting for passenger to pay online via Razorpay. Cash payments are coming soon.',
             textAlign: TextAlign.center,
             style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
           ),
@@ -1951,7 +1963,7 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
               Icon(Icons.flag_rounded, size: 20),
               SizedBox(width: 8),
               Text(
-                'End Ride & Collect Payment',
+                'End Ride & Request Online Payment',
                 style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
               ),
             ],
@@ -1960,15 +1972,13 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
 
       case CityRideStatus.awaitingPayment:
         return FilledButton(
-          onPressed: _actionLoading
+          onPressed: _actionLoading ||
+                  ride.paymentStatus.toLowerCase() != 'paid'
               ? null
               : () async {
                   HapticFeedback.heavyImpact();
                   setState(() => _actionLoading = true);
-                  final completed = await _service.completeCurrentRide(
-                    cashCollected:
-                        ride.paymentStatus.toLowerCase() != 'paid',
-                  );
+                  final completed = await _service.completeCurrentRide();
                   if (!mounted) return;
                   setState(() => _actionLoading = false);
                   if (completed == null) {
@@ -1997,7 +2007,7 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
               Text(
                 ride.paymentStatus.toLowerCase() == 'paid'
                     ? 'Payment Received · Complete Ride'
-                    : 'Cash Collected (₹${ride.estimatedFare.toStringAsFixed(0)}) · Complete',
+                    : 'Waiting for Online Payment · Cash Coming Soon',
                 style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
               ),
             ],

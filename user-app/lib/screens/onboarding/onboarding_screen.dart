@@ -43,7 +43,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     ),
     OnboardingItem(
       title: 'Pay your way',
-      subtitle: 'Cash, card, or wallet — choose whatever payment method works best for you.',
+      subtitle: 'Pay securely online with Razorpay or UPI. Cash payments are coming soon.',
       illustrationPath: AppAssets.illustrationPayments,
     ),
     OnboardingItem(

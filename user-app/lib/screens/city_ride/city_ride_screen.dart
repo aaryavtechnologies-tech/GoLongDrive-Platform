@@ -70,7 +70,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
   String? _driverLoadError;
   bool _driverEndpointUnavailable = false;
   String? _selectedDriverId; // null => Auto-match nearest driver
-  String _preferredPayment = 'Cash'; // 'Cash' or 'Online'
+  final String _preferredPayment = 'Online';
 
   // Active Booking State
   String? _activeBookingId;
@@ -80,7 +80,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
   String _rideOtp = '';
   LatLng? _liveDriverLatLng;
   bool _isSubmitting = false;
-  bool _cashSelectedAfterEnd = false;
+  bool _isSyncingRide = false;
   bool _onlinePaymentReceived = false;
   bool _isProcessingOnlinePay = false;
   String? _paymentRecordId;
@@ -117,7 +117,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
     _bindSocketListeners();
     await _restoreActiveCityRideIfAny();
     await _detectCurrentPickup();
-    _nearbyDriversTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+    _nearbyDriversTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted &&
           !_driverEndpointUnavailable &&
           (_step == _CityStep.locations || _step == _CityStep.selectRide)) {
@@ -219,6 +219,9 @@ class _CityRideScreenState extends State<CityRideScreen> {
     if (status.contains('cancel')) {
       _resetToBooking();
       return;
+    }
+    if (status == 'trip completed') {
+      _stopRidePolling();
     }
 
     _activeBooking = ride;
@@ -668,7 +671,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
 
   void _startRidePolling() {
     _stopRidePolling();
-    _ridePollTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+    _ridePollTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       _syncRideFromBackend();
     });
   }
@@ -679,8 +682,10 @@ class _CityRideScreenState extends State<CityRideScreen> {
   }
 
   Future<void> _syncRideFromBackend() async {
+    if (_isSyncingRide) return;
     final id = _activeMongoId ?? _activeBookingId;
     if (id == null) return;
+    _isSyncingRide = true;
     try {
       final details = await BookingService.getRideDetails(id);
       if (!mounted) return;
@@ -693,7 +698,11 @@ class _CityRideScreenState extends State<CityRideScreen> {
         return;
       }
       _applyBackendRide(details);
-    } catch (_) {}
+    } catch (_) {
+      // Socket updates remain the primary source; the next poll can retry.
+    } finally {
+      _isSyncingRide = false;
+    }
   }
 
   void _onRemoteCancelled(String by, String reason) {
@@ -890,31 +899,6 @@ class _CityRideScreenState extends State<CityRideScreen> {
     );
   }
 
-  Future<void> _payCashAfterRide() async {
-    final id = _activeMongoId ?? _activeBookingId;
-    if (id == null) return;
-    setState(() => _isSubmitting = true);
-    try {
-      await CityRideService.selectCashPayment(id);
-      if (!mounted) return;
-      setState(() {
-        _cashSelectedAfterEnd = true;
-        _isSubmitting = false;
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-              'Please pay cash directly to the driver to finish the ride.'),
-        ),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _isSubmitting = false);
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Error: $e')));
-    }
-  }
-
   Future<void> _payOnlineWithRazorpay() async {
     final id = _activeMongoId ?? _activeBookingId;
     if (id == null) return;
@@ -1050,7 +1034,6 @@ class _CityRideScreenState extends State<CityRideScreen> {
       _assignedDriver = null;
       _rideOtp = '';
       _liveDriverLatLng = null;
-      _cashSelectedAfterEnd = false;
       _onlinePaymentReceived = false;
       _rejectedBannerMsg = null;
     });
@@ -1356,7 +1339,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
         ),
         const SizedBox(height: 4),
         Text(
-          'Auto & Cars · ₹0 Advance · Pay Cash or Online after ride',
+          'Auto & Cars · ₹0 Advance · Pay online after the ride',
           style: AppTextStyles.caption.copyWith(color: colors.textSecondary),
         ),
         const SizedBox(height: 16),
@@ -1903,25 +1886,37 @@ class _CityRideScreenState extends State<CityRideScreen> {
           const SizedBox(height: 14),
 
           // Payment Preference Row (Pay after ride)
-          Row(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                'Pay after ride: ',
+                'Payment',
                 style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
               ),
-              const SizedBox(width: 6),
-              ChoiceChip(
-                label: const Text('Cash'),
-                selected: _preferredPayment == 'Cash',
-                selectedColor: AppColors.primaryYellow,
-                onSelected: (_) => setState(() => _preferredPayment = 'Cash'),
-              ),
-              const SizedBox(width: 8),
-              ChoiceChip(
-                label: const Text('Online / Razorpay'),
-                selected: _preferredPayment == 'Online',
-                selectedColor: AppColors.primaryYellow,
-                onSelected: (_) => setState(() => _preferredPayment = 'Online'),
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  Semantics(
+                    label: 'Online / Razorpay, selected payment method',
+                    selected: true,
+                    enabled: false,
+                    child: Chip(
+                      avatar: const Icon(Icons.check_circle_rounded),
+                      label: const Text('Online / Razorpay'),
+                      backgroundColor: AppColors.primaryYellow,
+                    ),
+                  ),
+                  Semantics(
+                    label: 'Cash payment, coming soon',
+                    enabled: false,
+                    child: const Chip(
+                      label: Text('Cash · Coming soon'),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -2033,6 +2028,11 @@ class _CityRideScreenState extends State<CityRideScreen> {
             .trim();
     final regNo =
         (vehicle['registrationNumber'] ?? 'Vehicle Assigned').toString();
+    final paymentMethod =
+        (_activeBooking?['paymentMethod'] ?? _preferredPayment).toString();
+    final paymentLabel = paymentMethod.toLowerCase() == 'cash'
+        ? 'Cash · Coming soon'
+        : paymentMethod;
     final fare = (_activeBooking?['finalFare'] ??
             _activeBooking?['estimatedFare'] ??
             _selectedVehicle.fare)
@@ -2158,7 +2158,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
                           const TextStyle(fontSize: 12, color: Colors.black54),
                     ),
                     Text(
-                      'Fare: ₹$fare (${_activeBooking?['paymentMethod'] ?? _preferredPayment})',
+                      'Fare: ₹$fare ($paymentLabel)',
                       style: const TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
@@ -2254,7 +2254,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
         ),
         const SizedBox(height: 14),
         Text(
-          'Driver: $driverName · Pay Cash or Online once ride finishes',
+          'Driver: $driverName · Pay online once the ride finishes',
           style: const TextStyle(fontSize: 13, color: Colors.black54),
         ),
       ],
@@ -2280,7 +2280,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
         Text(
           _onlinePaymentReceived
               ? 'Payment confirmed. Waiting for the driver to complete the ride.'
-              : 'Choose Cash or Online (Razorpay) to pay your driver.',
+              : 'Complete your payment online to finish the ride.',
           style: TextStyle(color: colors.textSecondary, fontSize: 13),
         ),
         const SizedBox(height: 16),
@@ -2336,7 +2336,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
             ),
           ),
 
-        if (!_onlinePaymentReceived && _cashSelectedAfterEnd)
+        if (!_onlinePaymentReceived)
           Container(
             width: double.infinity,
             padding: const EdgeInsets.all(14),
@@ -2348,11 +2348,11 @@ class _CityRideScreenState extends State<CityRideScreen> {
             ),
             child: Row(
               children: [
-                const Icon(Icons.payments_rounded, color: Colors.amber),
+                const Icon(Icons.info_outline_rounded, color: Colors.amber),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    'Cash selected! Hand ₹$fare to your driver. Waiting for driver confirmation...',
+                    'Cash payments are coming soon. Please pay online to complete your ride.',
                     style: const TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w700,
@@ -2363,25 +2363,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
             ),
           ),
 
-        // Pay Cash Option
         if (!_onlinePaymentReceived) ...[
-          ElevatedButton.icon(
-            onPressed: (_isSubmitting || _isProcessingOnlinePay)
-                ? null
-                : _payCashAfterRide,
-            icon: const Icon(Icons.payments_outlined),
-            label: Text('Pay ₹$fare in Cash to Driver'),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.black,
-              foregroundColor: Colors.white,
-              minimumSize: const Size(double.infinity, 50),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
-              ),
-            ),
-          ),
-          const SizedBox(height: 10),
-
           ElevatedButton.icon(
             onPressed: (_isSubmitting || _isProcessingOnlinePay)
                 ? null

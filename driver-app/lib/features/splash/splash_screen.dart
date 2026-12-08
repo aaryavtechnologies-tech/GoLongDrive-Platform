@@ -3,8 +3,7 @@ import 'package:go_router/go_router.dart';
 import '../../app/theme.dart';
 import '../../core/data/auth_service.dart';
 
-/// Matches app/index.tsx: renders LoadingScreen while the root layout's
-/// auth effect decides where to redirect (onboarding vs login vs tabs).
+/// Shows the splash screen while deciding whether the driver can enter the app.
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
 
@@ -75,19 +74,32 @@ class _SplashScreenState extends State<SplashScreen>
     final results = await Future.wait([
       Future.delayed(const Duration(milliseconds: 2000)),
       AuthService.isLoggedIn(),
-      AuthService.hasSeenOnboarding(),
     ]);
     final bool loggedIn = results[1] as bool;
-    final bool seenOnboarding = results[2] as bool;
 
     if (!mounted) return;
-    
+
     if (loggedIn) {
       context.go('/tabs');
-    } else if (seenOnboarding) {
-      context.go('/login');
     } else {
-      context.go('/onboarding');
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Login required'),
+          content: const Text(
+            'Please log in to continue using the driver app.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Go to Login'),
+            ),
+          ],
+        ),
+      );
+
+      if (mounted) context.go('/login');
     }
   }
 

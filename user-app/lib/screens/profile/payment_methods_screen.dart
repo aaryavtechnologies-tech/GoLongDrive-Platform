@@ -11,8 +11,7 @@ import '../../widgets/primary_button.dart';
 
 /// Payment Methods — reached from Profile > "Payment Methods".
 ///
-/// Lists saved cards/UPI + the always-available Cash option, lets the rider
-/// set a default and add/remove methods.
+/// Lists saved online payment methods and marks cash as coming soon.
 ///
 /// ============================= BACKEND HOOKUP =============================
 /// UI-only — see the full checklist in `models/payment_method.dart`. In
@@ -45,11 +44,11 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
     ),
   ];
 
-  // Cash is always available and isn't part of the removable/backend list.
+  // Cash is not selectable until the payment flow supports it.
   static const _cashMethod = PaymentMethod(
     id: 'cash',
     type: PaymentMethodType.cash,
-    label: 'Pay the driver directly',
+    label: 'Cash payments are not available yet.',
   );
 
   void _setDefault(String id) {
@@ -140,7 +139,14 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
             ),
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
-              child: _PaymentMethodTile(method: _cashMethod, alwaysOn: true),
+              child: Semantics(
+                label: 'Cash payment, coming soon',
+                enabled: false,
+                child: _PaymentMethodTile(
+                  method: _cashMethod,
+                  comingSoon: true,
+                ),
+              ),
             ),
             const SizedBox(height: 12),
             SizedBox(
@@ -178,13 +184,13 @@ class _PaymentMethodsScreenState extends State<PaymentMethodsScreen> {
 
 class _PaymentMethodTile extends StatelessWidget {
   final PaymentMethod method;
-  final bool alwaysOn;
+  final bool comingSoon;
   final VoidCallback? onSetDefault;
   final VoidCallback? onRemove;
 
   const _PaymentMethodTile({
     required this.method,
-    this.alwaysOn = false,
+    this.comingSoon = false,
     this.onSetDefault,
     this.onRemove,
   });
@@ -228,8 +234,8 @@ class _PaymentMethodTile extends StatelessWidget {
               ],
             ),
           ),
-          if (alwaysOn)
-            Text('Always available', style: AppTextStyles.caption.copyWith(color: colors.textSecondary))
+          if (comingSoon)
+            Text('Coming soon', style: AppTextStyles.caption.copyWith(color: colors.textSecondary))
           else if (method.isDefault)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),

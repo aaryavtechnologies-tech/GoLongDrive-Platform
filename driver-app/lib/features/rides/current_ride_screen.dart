@@ -51,7 +51,6 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
   bool _loading = true;
   bool _actionLoading = false;
   bool _isPaymentReceived = false;
-  bool _isCityOrShortRide = false;
   bool _isCancelled = false;
   StreamSubscription? _paymentSub;
   StreamSubscription? _completeSub;
@@ -516,14 +515,6 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
               _isPaymentReceived =
                   (rideData['paymentStatus'] ?? '').toString().toLowerCase() ==
                       'paid';
-              final bookingType =
-                  (rideData['bookingType'] ?? '').toString().toLowerCase();
-              final tripType =
-                  (rideData['tripType'] ?? '').toString().toLowerCase();
-              _isCityOrShortRide = rideData['isShortRide'] == true ||
-                  bookingType == 'local' ||
-                  bookingType == 'city_ride' ||
-                  tripType == 'city ride';
               final status = rideData['rideStatus'];
               if (status != null && status.toString().contains('Cancel')) {
                 _handleCustomerCancelled(rideData['cancellationReason']?.toString() ?? 'Ride was cancelled.');
@@ -638,24 +629,23 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
           }
         }
       } else if (_stage == _TripStage.awaitingPayment) {
-        var cashCollected = false;
-        if (!_isPaymentReceived && !_isCityOrShortRide) {
+        if (!_isPaymentReceived) {
           await _fetchCurrentRide();
           if (!mounted) return;
+          if (_stage == _TripStage.completed) {
+            context.pop();
+            return;
+          }
           if (!_isPaymentReceived) {
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(
                 content: Text(
-                  'Payment is still pending. Wait for the passenger to pay online.',
+                  'Payment is still pending. Cash payments are coming soon; wait for the passenger to pay online.',
                 ),
               ),
             );
             return;
           }
-        } else if (!_isPaymentReceived) {
-          setState(() => _actionLoading = false);
-          cashCollected = await _confirmCashCollected();
-          if (!cashCollected) return;
         }
 
         setState(() => _actionLoading = false);
@@ -666,7 +656,7 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
 
         final res = await ApiService.post(
             '/driver/bookings/rides/${_ride!.id}/complete',
-            body: {'otp': pin, 'cashCollected': cashCollected});
+            body: {'otp': pin, 'cashCollected': false});
         if (res.statusCode == 200) {
           if (mounted) {
             setState(() => _stage = _TripStage.completed);
@@ -706,42 +696,10 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
     }
   }
 
-  Future<bool> _confirmCashCollected() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: AppColors.surface,
-        title: const Text('Confirm cash received'),
-        content: Text(
-          'Confirm that the passenger paid ₹${_ride!.fare.toStringAsFixed(0)} in cash. If they are paying online, cancel and wait for payment confirmation.',
-          style: TextStyle(color: AppColors.textSecondary),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child:
-                Text('Not yet', style: TextStyle(color: AppColors.textMuted)),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.gold),
-            child: const Text(
-              'Cash received',
-              style: TextStyle(
-                  color: Colors.white, fontWeight: FontWeight.bold),
-            ),
-          ),
-        ],
-      ),
-    );
-    return confirmed ?? false;
-  }
-
   String get _currentActionLabel {
     if (_stage == _TripStage.awaitingPayment) {
       if (_isPaymentReceived) return 'Verify PIN & Complete';
-      if (_isCityOrShortRide) return 'Confirm Cash & Complete';
-      return 'Check Payment Status';
+      return 'Check Online Payment';
     }
     return _stage.actionLabel;
   }
@@ -1151,9 +1109,7 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
                                 Text(
                                   _isPaymentReceived
                                       ? 'Payment confirmed via Razorpay. Verify the passenger PIN to complete the trip.'
-                                      : _isCityOrShortRide
-                                          ? 'If you received cash, confirm it when completing the trip. Otherwise, wait for the passenger to pay online.'
-                                          : 'Passenger is completing online payment via Razorpay on their app. Please wait for confirmation.',
+                                      : 'Cash payments are coming soon. The passenger must pay online via Razorpay; please wait for confirmation.',
                                   style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
                                 ),
                               ],
@@ -1230,7 +1186,8 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
                                           fontSize: 14,
                                           fontWeight: FontWeight.w700)),
                                   Text(
-                                      '₹${ride.fare.toStringAsFixed(0)} · ${ride.paymentMethod}',
+                                      '₹${ride.fare.toStringAsFixed(0)} · '
+                                      '${ride.paymentMethod.toLowerCase() == 'cash' && !_isPaymentReceived ? 'Cash · Coming soon' : ride.paymentMethod}',
                                       style: TextStyle(
                                           color: AppColors.textMuted,
                                           fontSize: 12)),
