@@ -22,7 +22,7 @@ import {
 export default function DriversPage() {
   const [filters, setFilters] = React.useState<FilterTypes>({ 
     search: '', 
-    status: 'All',
+    status: 'Pending',
     availability: 'All',
     vehicleType: 'All',
   });
@@ -50,9 +50,17 @@ export default function DriversPage() {
   }
 
   const drivers = data?.data || [];
-  const hasActiveFilters = !!filters.search || 
+  const hasActiveFilters = Boolean(
+    filters.search ||
     (filters.status && filters.status !== 'All') ||
-    (filters.availability && filters.availability !== 'All');
+    (filters.availability && filters.availability !== 'All') ||
+    (filters.vehicleType && filters.vehicleType !== 'All'),
+  );
+  const isPendingQueue =
+    filters.status === 'Pending' &&
+    !filters.search &&
+    filters.availability === 'All' &&
+    filters.vehicleType === 'All';
 
   return (
     <div className="space-y-6">
@@ -70,7 +78,7 @@ export default function DriversPage() {
             </BreadcrumbList>
           </Breadcrumb>
           <h1 className="text-2xl font-bold text-white tracking-tight">Driver Management</h1>
-          <p className="text-sm text-zinc-400 mt-1">Manage driver profiles, verify documents, and track approvals.</p>
+          <p className="text-sm text-zinc-400 mt-1">Review new driver registrations and manage approved drivers.</p>
         </div>
         <div className="flex items-center gap-2">
           <Button variant="outline" className="border-white/10 text-white bg-transparent hover:bg-zinc-900">
@@ -93,8 +101,37 @@ export default function DriversPage() {
         isFetching={isFetching} 
       />
 
+      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Driver list views">
+        <Button
+          type="button"
+          aria-pressed={filters.status === 'Pending'}
+          onClick={() => handleFilterChange({ ...filters, status: 'Pending' })}
+          className={filters.status === 'Pending'
+            ? 'bg-yellow-400 text-black hover:bg-yellow-500'
+            : 'border-white/10 bg-transparent text-zinc-300 hover:bg-zinc-900'}
+          variant={filters.status === 'Pending' ? 'default' : 'outline'}
+        >
+          Pending approvals
+        </Button>
+        <Button
+          type="button"
+          aria-pressed={filters.status === 'All'}
+          onClick={() => handleFilterChange({ ...filters, status: 'All' })}
+          className={filters.status === 'All'
+            ? 'bg-yellow-400 text-black hover:bg-yellow-500'
+            : 'border-white/10 bg-transparent text-zinc-300 hover:bg-zinc-900'}
+          variant={filters.status === 'All' ? 'default' : 'outline'}
+        >
+          All drivers
+        </Button>
+      </div>
+
       {drivers.length === 0 && !isLoading ? (
-        <EmptyDrivers isSearch={hasActiveFilters} onClearFilters={handleClearFilters} />
+        <EmptyDrivers
+          isSearch={hasActiveFilters}
+          isPendingQueue={isPendingQueue}
+          onClearFilters={handleClearFilters}
+        />
       ) : (
         <>
           <DriverTable data={drivers} isLoading={isLoading} />

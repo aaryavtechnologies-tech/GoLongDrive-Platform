@@ -15,13 +15,8 @@ const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 export const driverService = {
   getDrivers: async (params?: any) => {
-    try {
-      const response = await apiClient.get('/admin/drivers', { params });
-      return response.data.data;
-    } catch (error) {
-      console.error('Failed to fetch drivers:', error);
-      return { data: [], total: 0, page: params?.page || 1, limit: params?.limit || 10, totalPages: 0 };
-    }
+    const response = await apiClient.get('/admin/drivers', { params });
+    return response.data.data;
   },
 
   getDriverById: async (id: string) => {
@@ -36,7 +31,7 @@ export const driverService = {
 
   updateDriverStatus: async (id: string, status: DriverApprovalStatus) => {
     const response = await apiClient.patch(`/admin/drivers/${id}/status`, { status });
-    return response.data;
+    return response.data.data;
   },
 
   deleteDriver: async (id: string) => {

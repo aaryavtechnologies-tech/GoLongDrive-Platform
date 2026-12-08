@@ -33,8 +33,7 @@ const getAllDrivers = asyncHandler(async (req, res) => {
 
   // Filter by approval status
   if (status && status !== 'All') {
-    // Map frontend statuses to backend enums if they differ
-    query.driverStatus = status;
+    query.driverStatus = String(status).trim().toLowerCase();
   }
 
   // Filter by availability (Online/Offline/On Trip)
