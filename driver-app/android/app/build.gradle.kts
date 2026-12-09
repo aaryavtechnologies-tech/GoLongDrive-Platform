@@ -1,3 +1,6 @@
+import java.io.FileInputStream
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -5,10 +8,53 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+val keystoreProperties = Properties()
+val keystorePropertiesFile = rootProject.file("key.properties")
+if (keystorePropertiesFile.exists()) {
+    FileInputStream(keystorePropertiesFile).use(keystoreProperties::load)
+}
+
+val releaseKeystorePath = keystoreProperties.getProperty("storeFile")
+val releaseKeystoreFile = releaseKeystorePath?.let { project.file(it) }
+val validateReleaseSigning = tasks.register("validateReleaseSigning") {
+    doLast {
+        if (!keystorePropertiesFile.isFile) {
+            throw GradleException("Missing driver-app/android/key.properties; release signing is required.")
+        }
+
+        val requiredProperties = listOf("keyAlias", "keyPassword", "storeFile", "storePassword")
+        val missingProperties = requiredProperties.filter {
+            keystoreProperties.getProperty(it).isNullOrBlank()
+        }
+        if (missingProperties.isNotEmpty()) {
+            throw GradleException("Missing release signing properties: ${missingProperties.joinToString()}")
+        }
+
+        if (releaseKeystoreFile?.isFile != true) {
+            throw GradleException("Release keystore file not found: $releaseKeystorePath")
+        }
+    }
+}
+
+tasks.configureEach {
+    if (name == "bundleRelease" || name == "assembleRelease") {
+        dependsOn(validateReleaseSigning)
+    }
+}
+
 android {
-    namespace = "com.example.golongdrive"
+    namespace = "com.golongdrive.driver"
     compileSdk = 36
     ndkVersion = flutter.ndkVersion
+
+    signingConfigs {
+        create("release") {
+            keyAlias = keystoreProperties.getProperty("keyAlias")
+            keyPassword = keystoreProperties.getProperty("keyPassword")
+            storeFile = releaseKeystoreFile
+            storePassword = keystoreProperties.getProperty("storePassword")
+        }
+    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -17,8 +63,7 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.example.golongdrive"
+        applicationId = "com.golongdrive.driver"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = 24
@@ -35,8 +80,7 @@ android {
 
     buildTypes {
         release {
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 }
