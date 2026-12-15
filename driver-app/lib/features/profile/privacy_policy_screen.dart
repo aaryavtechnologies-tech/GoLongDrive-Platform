@@ -48,7 +48,7 @@ class _PrivacyPolicyScreenState extends State<PrivacyPolicyScreen> {
   static const _summarySections = [
     (
       '1. Information Collected from Drivers',
-      'We collect personal details (full name, phone number, email, address, date of birth), vehicle details (brand, model, registration plate number, fuel type), KYC documentation (Aadhaar, Commercial Driving License, Vehicle RC, Insurance, PUC, and selfie photo), and banking details (account number, IFSC code, UPI ID) to verify driver eligibility and disburse earnings.',
+      'We collect personal details (full name, phone number, email, address, date of birth), vehicle details (brand, model, registration plate number, fuel type), KYC documentation (Aadhaar, Commercial Driving License, Vehicle RC, Insurance, PUC, and selfie photo), and banking details (account number, IFSC code, UPI ID) to verify driver eligibility and disburse earnings. We use the camera for your driver profile and registration photos. The app checks your profile photo for a clear face on your device. When you choose Upload photo, passengers can see that photo to recognise you at pickup.',
     ),
     (
       '2. Location & Foreground Services',
@@ -117,7 +117,7 @@ class _PrivacyPolicyScreenState extends State<PrivacyPolicyScreen> {
                                 color: AppColors.gold.withValues(alpha: 0.15),
                                 borderRadius: BorderRadius.circular(8),
                               ),
-                              child: Text(
+                              child: const Text(
                                 'Official Policy',
                                 style: TextStyle(
                                   color: AppColors.gold,

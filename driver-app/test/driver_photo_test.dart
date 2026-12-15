@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart' show PlatformException;
 import 'dart:math';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
@@ -82,6 +83,22 @@ void main() {
               return http.Response('{}', 200);
             }));
   });
+  for (final code in ['camera_access_denied', 'no_available_camera']) {
+    testWidgets('camera failure stays recoverable for $code', (tester) async {
+      await tester.pumpWidget(MaterialApp(
+          home: DriverPhotoScreen(
+        capture: () async => throw PlatformException(code: code),
+      )));
+      await tester.ensureVisible(find.text('Take photo'));
+      await tester.tap(find.text('Take photo'));
+      await tester.pumpAndSettle();
+      expect(find.text('Open settings'),
+          code == 'camera_access_denied' ? findsOneWidget : findsNothing);
+      expect(find.text('Take photo'), findsOneWidget);
+      expect(find.text('Upload photo'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
   testWidgets('failed validation allows retake and blocks upload',
       (tester) async {
     await tester.pumpWidget(MaterialApp(

@@ -139,6 +139,7 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
         return;
       }
       final driverId = await AuthService.getUserId();
+      if (!mounted || _service.activeRide.value?.id != ride.id || _gpsSub != null) return;
       _gpsSub = Geolocator.getPositionStream(
         locationSettings: const LocationSettings(
           accuracy: LocationAccuracy.high,
@@ -162,7 +163,7 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
           heading: pos.heading,
           speed: pos.speed,
         );
-      });
+      }, onError: (Object _) => _stopGpsStream(), cancelOnError: true);
     } catch (_) {}
   }
 

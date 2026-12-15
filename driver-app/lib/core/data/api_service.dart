@@ -115,6 +115,7 @@ class ApiService {
   }
 
   static void _logRequest(int id, String method, Uri url, Map<String, String> headers, dynamic body) {
+    if (kReleaseMode) return;
     final authHeader = headers['Authorization'];
     final maskedAuth = authHeader != null ? 'Bearer ${_maskToken(authHeader.replaceFirst('Bearer ', ''))}' : 'None';
 
@@ -144,6 +145,7 @@ class ApiService {
   }
 
   static void _logResponse(int id, String method, Uri url, http.Response response, int durationMs) {
+    if (kReleaseMode) return;
     final isSuccess = response.statusCode >= 200 && response.statusCode < 300;
     final icon = isSuccess ? '✅' : '⚠️';
     final statusText = '$icon ${response.statusCode} ${response.reasonPhrase ?? ''}';
@@ -173,6 +175,7 @@ class ApiService {
   }
 
   static void _logError(int id, String method, Uri url, Object error, StackTrace? stackTrace, int durationMs) {
+    if (kReleaseMode) return;
     final buffer = StringBuffer();
     buffer.writeln('┌──────────────────────────────────────────────────────────────────────');
     buffer.writeln('│ ❌ [API ERROR #$id] ($durationMs ms)');

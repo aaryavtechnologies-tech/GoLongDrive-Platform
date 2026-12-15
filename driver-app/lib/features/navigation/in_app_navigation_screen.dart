@@ -78,9 +78,23 @@ class _InAppNavigationScreenState extends State<InAppNavigationScreen> {
       await _flutterTts.setVolume(1.0);
     } catch (_) {}
 
-    await _ensureLocationPermission();
+    if (!mounted) return;
+    try {
+      await _ensureLocationPermission();
+    } catch (_) {
+      _locationUnavailable();
+    }
+    if (!mounted) return;
     await _loadRoute();
-    _startLocationUpdates();
+    if (mounted) _startLocationUpdates();
+  }
+
+  void _locationUnavailable() {
+    if (!mounted) return;
+    setState(() {
+      _locationReady = false;
+      _locationError = 'Location unavailable. Check GPS and location permission to navigate.';
+    });
   }
 
   Future<void> _ensureLocationPermission() async {
@@ -99,6 +113,7 @@ class _InAppNavigationScreenState extends State<InAppNavigationScreen> {
           return;
         }
       }
+      if (!mounted) return;
       permission = await Geolocator.requestPermission();
     }
     if (permission == LocationPermission.deniedForever) {
@@ -109,7 +124,8 @@ class _InAppNavigationScreenState extends State<InAppNavigationScreen> {
     }
 
     final granted = permission == LocationPermission.always || permission == LocationPermission.whileInUse;
-    if (mounted) setState(() => _locationReady = granted);
+    if (!granted) return _locationUnavailable();
+    if (mounted) setState(() => _locationReady = true);
   }
 
   Future<void> _loadRoute() async {
@@ -146,10 +162,15 @@ class _InAppNavigationScreenState extends State<InAppNavigationScreen> {
       accuracy: LocationAccuracy.bestForNavigation,
       distanceFilter: 5, // metres — avoid redrawing on GPS jitter
     );
-    _positionSub = Geolocator.getPositionStream(locationSettings: settings).listen(_onPosition);
+    _positionSub = Geolocator.getPositionStream(locationSettings: settings).listen(
+      _onPosition,
+      onError: (Object _) => _locationUnavailable(),
+      cancelOnError: true,
+    );
   }
 
   void _onPosition(Position position) {
+    if (!mounted) return;
     final newPos = LatLng(position.latitude, position.longitude);
     final heading = position.heading >= 0 ? position.heading : _heading;
 
@@ -468,7 +489,7 @@ class _InAppNavigationScreenState extends State<InAppNavigationScreen> {
                       zIndexInt: 2,
                     ),
                 },
-                myLocationEnabled: true,
+                myLocationEnabled: _locationReady,
                 myLocationButtonEnabled: false,
                 zoomControlsEnabled: false,
                 compassEnabled: true,

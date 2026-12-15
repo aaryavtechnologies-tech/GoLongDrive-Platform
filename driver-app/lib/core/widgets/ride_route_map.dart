@@ -62,7 +62,11 @@ class _RideRouteMapState extends State<RideRouteMap> {
   @override
   void initState() {
     super.initState();
-    if (widget.showDriverLocation) _requestLocationPermission();
+    if (widget.showDriverLocation) {
+      // Keep the map usable when GPS is unavailable or another permission
+      // prompt is already open.
+      _requestLocationPermission().catchError((Object _) {});
+    }
     _loadRoute();
   }
 
@@ -106,6 +110,7 @@ class _RideRouteMapState extends State<RideRouteMap> {
         final accepted = await LocationDisclosureDialog.showProminentDisclosure(context);
         if (!accepted) return;
       }
+      if (!mounted) return;
       permission = await Geolocator.requestPermission();
     }
 

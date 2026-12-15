@@ -1,3 +1,4 @@
+import '../../core/widgets/camera_access.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -37,6 +38,7 @@ class _DriverPhotoScreenState extends State<DriverPhotoScreen> {
   final session = AuthService.session.value;
   Uint8List? photo;
   String? error;
+  bool cameraDenied = false;
   bool busy = false;
   bool checked = false;
   bool get current => mounted && session == AuthService.session.value;
@@ -86,6 +88,7 @@ class _DriverPhotoScreenState extends State<DriverPhotoScreen> {
     setState(() {
       busy = true;
       error = null;
+      cameraDenied = false;
       photo = null;
     });
     try {
@@ -94,9 +97,8 @@ class _DriverPhotoScreenState extends State<DriverPhotoScreen> {
     } on FormatException catch (e) {
       error = e.message;
     } on PlatformException catch (e) {
-      error = e.code.contains('denied')
-          ? 'Allow camera access in Settings and try again.'
-          : 'Camera or face check unavailable. Please retry.';
+      cameraDenied = cameraPermissionDenied(e);
+      error = cameraErrorMessage(e);
     } catch (_) {
       error = 'Could not check the photo. Please take another one.';
     } finally {
@@ -193,6 +195,11 @@ class _DriverPhotoScreenState extends State<DriverPhotoScreen> {
                                                 style: TextStyle(
                                                     color: colors.error),
                                                 textAlign: TextAlign.center))),
+                                  if (cameraDenied && !busy)
+                                    TextButton(
+                                        onPressed: () =>
+                                            openCameraSettings(context),
+                                        child: const Text('Open settings')),
                                   const SizedBox(height: 24),
                                   if (busy)
                                     const CircularProgressIndicator()

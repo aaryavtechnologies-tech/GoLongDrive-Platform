@@ -1,3 +1,5 @@
+import 'package:flutter/services.dart';
+import 'camera_access.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -37,27 +39,40 @@ class DocumentUploadCard extends StatefulWidget {
 }
 
 class _DocumentUploadCardState extends State<DocumentUploadCard> {
+  bool _picking = false;
   bool _isUploading = false;
 
   Future<void> _pick(BuildContext context) async {
-    if (_isUploading) return;
+    if (_isUploading || _picking) return;
+    _picking = true;
 
     try {
       final picker = ImagePicker();
       final file = await picker.pickImage(source: widget.source, imageQuality: 80);
-      if (file != null) {
+      if (file != null && mounted) {
         if (widget.jwtToken != null) {
           await _uploadFile(File(file.path));
         } else {
           widget.onChanged(file.path);
         }
       }
+    } on PlatformException catch (e) {
+      if (!context.mounted) return;
+      final camera = widget.source == ImageSource.camera;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(camera ? cameraErrorMessage(e) : 'Could not open your photos. Please try again.'),
+        action: camera && cameraPermissionDenied(e)
+            ? SnackBarAction(label: 'Settings', onPressed: () { if (context.mounted) openCameraSettings(context); })
+            : null,
+      ));
     } catch (_) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text("Couldn't open the picker. Please try again.")),
         );
       }
+    } finally {
+      _picking = false;
     }
   }
 
@@ -89,6 +104,7 @@ class _DocumentUploadCardState extends State<DocumentUploadCard> {
 
       final streamedResponse = await request.send();
       final response = await http.Response.fromStream(streamedResponse);
+      if (!mounted) return;
 
       debugPrint('<<< API RESPONSE: ${response.statusCode}');
       debugPrint('<<< BODY: ${response.body}');

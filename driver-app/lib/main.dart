@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'app/theme.dart';
@@ -5,6 +6,8 @@ import 'app/router.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Driver API diagnostics can include private trip and profile data.
+  if (kReleaseMode) debugPrint = (String? message, {int? wrapWidth}) {};
   try {
     await dotenv.load(fileName: ".env");
   } catch (e) {
