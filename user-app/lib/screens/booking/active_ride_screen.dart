@@ -1,3 +1,4 @@
+import '../../core/widgets/driver_avatar.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
@@ -1214,7 +1215,7 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
                                   color: colors.background,
                                   border: Border.all(color: AppColors.primaryGold.withValues(alpha: 0.6), width: 1.5),
                                 ),
-                                child: const Icon(Icons.person, color: AppColors.primaryGold, size: 30),
+                                child: DriverAvatar(driver?['profileImage'], size: 47),
                               ),
                               const SizedBox(width: 14),
                               Expanded(

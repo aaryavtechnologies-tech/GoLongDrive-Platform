@@ -1,3 +1,5 @@
+import 'driver_photo_screen.dart';
+import '../../core/config/env_config.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -21,6 +23,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   final TextEditingController _vehicleModelCtrl = TextEditingController();
   final TextEditingController _vehicleNumberCtrl = TextEditingController();
 
+  String? _image;
   bool _saving = false;
 
   @override
@@ -34,6 +37,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       final res = await ApiService.get('/driver/profile');
       if (res.statusCode == 200) {
         final driver = jsonDecode(res.body)['data']['driver'];
+        if (!mounted) return;
+        _image = profilePath(driver);
         _nameCtrl.text = driver['fullName'] ?? '';
         _phoneCtrl.text = driver['phoneNumber'] ?? '';
         _emailCtrl.text = driver['email'] ?? '';
@@ -124,14 +129,17 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                             shape: BoxShape.circle,
                             border: Border.all(color: AppColors.gold, width: 2),
                           ),
-                          child: const Icon(Icons.person, color: AppColors.gold, size: 34),
+                          child: _image == null ? const Icon(Icons.person, color: AppColors.gold, size: 34)
+                              : ClipOval(child: Image.network(Uri.parse(EnvConfig.socketUrl).resolve(_image!).toString(), fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) => const Icon(Icons.person))),
                         ),
                         const SizedBox(height: 10),
                         TextButton(
-                          onPressed: () {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Photo upload coming soon')),
+                          onPressed: () async {
+                            final path = await Navigator.of(context).push<String>(
+                              MaterialPageRoute(builder: (_) => const DriverPhotoScreen()),
                             );
+                            if (mounted && path != null) setState(() => _image = path);
                           },
                           child: const Text('Change Photo',
                               style: TextStyle(color: AppColors.gold, fontWeight: FontWeight.w600)),

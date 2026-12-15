@@ -194,7 +194,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     await AuthService.clearAuth();
                     if (context.mounted) context.go('/login');
                   },
-                  child: Text('Force Log Out', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppColors.error)),
+                  child: const Text('Force Log Out', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppColors.error)),
                 ),
               ),
             ),
@@ -337,7 +337,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 _themeToggleItem(),
                 Divider(color: AppColors.borderSubtle, height: 1, indent: 16, endIndent: 16),
                 _menuItem(context, Icons.edit_outlined, 'Edit Profile',
-                    onTap: () => context.push('/profile/edit')),
+                    onTap: () async { await context.push('/profile/edit'); if (mounted) await _fetchData(); }),
                 _menuItem(context, Icons.description_outlined, 'My Documents',
                     onTap: () => context.push('/profile/documents')),
                 _menuItem(context, Icons.notifications_outlined, 'Notifications',
@@ -393,7 +393,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           await ThemeService.instance.toggleTheme();
           if (mounted) setState(() {});
         },
-        activeColor: AppColors.gold,
+        activeThumbColor: AppColors.gold,
         secondary: Icon(isDark ? Icons.dark_mode_outlined : Icons.light_mode_outlined,
             color: AppColors.textMuted, size: 22),
         title: Text('Dark Mode', style: TextStyle(color: AppColors.textPrimary, fontSize: 14, fontWeight: FontWeight.w600)),

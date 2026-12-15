@@ -1,3 +1,4 @@
+import 'package:http_parser/http_parser.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:developer' as developer;
@@ -65,6 +66,21 @@ class ApiService {
       await AuthService.clearAuth();
     }
     return response;
+  }
+
+  static Future<http.Response> uploadPortrait(Uint8List bytes, {String? registrationToken}) async {
+    final url = Uri.parse('$baseUrl/driver/profile');
+    Future<http.Response> send(Map<String, String> headers) async {
+      final request = http.MultipartRequest('PUT', url)
+        ..headers['Authorization'] = headers['Authorization']!
+        ..files.add(http.MultipartFile.fromBytes('profileImage', bytes,
+            filename: 'portrait.jpg', contentType: MediaType('image', 'jpeg')));
+      return http.Response.fromStream(await request.send());
+    }
+    if (registrationToken != null) {
+      return send({'Authorization': 'Bearer $registrationToken'}).timeout(timeoutDuration);
+    }
+    return _sendWithTokenRefresh(url, await _getHeaders(), send);
   }
 
   static String _prettyJson(dynamic data) {

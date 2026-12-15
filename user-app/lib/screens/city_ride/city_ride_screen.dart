@@ -1,3 +1,4 @@
+import '../../core/widgets/driver_avatar.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
@@ -1504,19 +1505,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
                     ),
                     child: Row(
                       children: [
-                        CircleAvatar(
-                          radius: 18,
-                          backgroundColor: d.category == 'Auto'
-                              ? Colors.orange.withValues(alpha: 0.15)
-                              : AppColors.primaryYellow.withValues(alpha: 0.25),
-                          child: Icon(
-                            d.category == 'Auto'
-                                ? Icons.electric_rickshaw_rounded
-                                : Icons.directions_car_rounded,
-                            size: 18,
-                            color: Colors.black87,
-                          ),
-                        ),
+                        DriverAvatar(d.profileImage, size: 36),
                         const SizedBox(width: 10),
                         Expanded(
                           child: Column(
@@ -1887,15 +1876,13 @@ class _CityRideScreenState extends State<CityRideScreen> {
                         mainAxisAlignment: MainAxisAlignment.center,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            d.fullName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 13,
-                            ),
-                          ),
+                          Row(children: [
+                            DriverAvatar(d.profileImage, size: 18),
+                            const SizedBox(width: 5),
+                            Expanded(child: Text(d.fullName, maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13))),
+                          ]),
                           Text(
                             '${d.displayVehicle} · ${d.etaMin} min',
                             maxLines: 1,
@@ -2171,11 +2158,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
           ),
           child: Row(
             children: [
-              const CircleAvatar(
-                radius: 24,
-                backgroundColor: AppColors.primaryYellow,
-                child: Icon(Icons.person, color: Colors.black),
-              ),
+              DriverAvatar(_assignedDriver?['profileImage'], size: 48),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(

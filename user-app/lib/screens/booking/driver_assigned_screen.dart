@@ -1,3 +1,4 @@
+import '../../core/widgets/driver_avatar.dart';
 // lib/screens/booking/driver_assigned_screen.dart
 //
 // "Finding Driver" screen — shown immediately after a booking is confirmed.
@@ -681,16 +682,7 @@ class _DriverAssignedScreenState extends State<DriverAssignedScreen>
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Container(
-                width: 100,
-                height: 100,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: AppColors.success.withValues(alpha: 0.12),
-                ),
-                child: const Icon(Icons.check_circle_rounded,
-                    color: AppColors.success, size: 60),
-              )
+              DriverAvatar(driver['profileImage'], size: 100)
                   .animate()
                   .scale(
                       begin: const Offset(0, 0), duration: 400.ms,

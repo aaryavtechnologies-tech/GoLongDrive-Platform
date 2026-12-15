@@ -1,3 +1,4 @@
+import '../features/profile/driver_photo_screen.dart';
 import 'package:go_router/go_router.dart';
 
 import '../core/data/auth_service.dart';
@@ -67,6 +68,7 @@ final GoRouter appRouter = GoRouter(
         location == '/login' ||
         location.startsWith('/auth/');
 
+    if (loggedIn && !isPublicRoute && location != '/driver-photo' && !AuthService.photoReady) return '/driver-photo';
     if (!loggedIn && !isPublicRoute) return '/login';
     if (loggedIn && (location == '/login' || location == '/onboarding')) {
       return '/tabs';
@@ -74,6 +76,7 @@ final GoRouter appRouter = GoRouter(
     return null;
   },
   routes: [
+    GoRoute(path: '/driver-photo', builder: (_, __) => const DriverPhotoScreen(requiredPhoto: true)),
     GoRoute(path: '/', builder: (context, state) => const SplashScreen()),
     GoRoute(
         path: '/onboarding',

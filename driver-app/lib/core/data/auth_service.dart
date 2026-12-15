@@ -17,7 +17,10 @@ class AuthService {
   static final session = ValueNotifier<int>(0);
   static const legacyRideCache = 'golongdrive_completed_city_rides';
 
+  static bool photoReady = false;
+
   static void _resetSession() {
+    photoReady = false;
     _refreshInProgress = null;
     _refreshUnavailableUntil = null;
     session.value++;

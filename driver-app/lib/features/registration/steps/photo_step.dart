@@ -1,3 +1,4 @@
+import '../../profile/driver_photo_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
@@ -6,9 +7,6 @@ import '../../../core/widgets/document_upload_card.dart';
 import '../registration_provider.dart';
 import '../registration_step_scaffold.dart';
 
-/// Step 8 — Verification photos. Profile photo (gallery) + Selfie and
-/// Vehicle Front (camera — per Phase 2 decision: "pass ImageSource.camera
-/// for the Step 8 verification-photo fields (selfie, vehicle front)").
 class PhotoStep extends StatefulWidget {
   final RegistrationData registration;
   const PhotoStep({super.key, required this.registration});
@@ -58,13 +56,20 @@ class _PhotoStepState extends State<PhotoStep> {
       headerTitle: 'Verification Photos',
       headerSubtitle: 'A profile photo, a live selfie, and a front shot of your vehicle',
       children: [
-        DocumentUploadCard(
-          title: 'Profile Photo',
-          subtitle: 'Tap to choose from gallery',
-          imagePath: _profilePhoto,
-          icon: Icons.account_circle_outlined,
-          jwtToken: widget.registration.jwtToken,
-          onChanged: (p) => setState(() => _profilePhoto = p),
+        OutlinedButton.icon(
+          icon: Icon(_profilePhoto == null ? Icons.camera_alt_outlined : Icons.check_circle),
+          label: Text(_profilePhoto == null ? 'Take passenger-facing profile photo' : 'Profile photo uploaded • Retake'),
+          onPressed: () async {
+            final token = widget.registration.jwtToken;
+            if (token == null || token.isEmpty) {
+              setState(() => _error = 'Please sign in again to upload your photo.');
+              return;
+            }
+            final path = await Navigator.of(context).push<String>(MaterialPageRoute(
+              builder: (_) => DriverPhotoScreen(registrationToken: token),
+            ));
+            if (mounted && path != null) setState(() => _profilePhoto = path);
+          },
         ),
         const SizedBox(height: 14),
         DocumentUploadCard(
