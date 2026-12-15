@@ -1,3 +1,4 @@
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:golongdrive/features/city_rides/city_ride_model.dart';
@@ -9,11 +10,12 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(() async {
+    FlutterSecureStorage.setMockInitialValues({});
     SharedPreferences.setMockInitialValues({});
     final service = CityRidesService.instance;
     service.activeRide.value = null;
     service.completedRides.value = [];
-    await service.refreshIncomingRequests();
+    service.populateDemoRequests();
   });
 
   test('maps a live API city ride without exposing its PIN', () {
@@ -72,8 +74,22 @@ void main() {
     await tester.pump();
     expect(find.text('Trip in Progress'), findsWidgets);
 
-    await tester.ensureVisible(find.text('Complete Ride'));
-    await tester.tap(find.text('Complete Ride'));
+    final end = find.text('End Ride & Request Online Payment');
+    await tester.ensureVisible(end);
+    await tester.tap(end);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    final service = CityRidesService.instance;
+    expect(service.activeRide.value?.status, CityRideStatus.awaitingPayment);
+    expect(await service.completeCurrentRide(), isNull);
+    service.markPaymentReceivedFromSocket();
+    await tester.pump();
+    final complete = find.text('Payment Received · Complete Ride');
+    await tester.ensureVisible(complete);
+    // Let the trip-start notification clear the bottom action bar.
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(complete);
     await tester.pumpAndSettle();
     expect(find.text('City Ride Completed!'), findsOneWidget);
     expect(find.text('₹165'), findsOneWidget);

@@ -114,6 +114,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   /// Initialise socket and listen for incoming ride requests.
   Future<void> _initSocket() async {
     await SocketService.init();
+    if (!mounted) return;
     _rideRequestSub = SocketService.onRideRequest.listen((booking) {
       if (!mounted) return;
 
@@ -135,7 +136,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       // Navigate to IncomingRequestScreen; capture returned declined ID
       context.push<String>('/rides/incoming', extra: {'booking': booking}).then(
           (declinedId) {
-        if (declinedId != null && declinedId.isNotEmpty) {
+        if (mounted && declinedId != null && declinedId.isNotEmpty) {
           setState(() => _declinedBookingIds.add(declinedId));
           debugPrint('Dashboard: added $declinedId to declined set');
         }

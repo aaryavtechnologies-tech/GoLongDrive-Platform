@@ -23,10 +23,14 @@ const createBooking = asyncHandler(async (req, res) => {
   const customerId = req.user._id;
   const bookingData = req.body;
 
-  // Calculate Fare using admin settings (threshold-based pricing)
+  // Older customer builds send distance in kilometres under "distance".
+  const estimatedDistance = Number(bookingData.estimatedDistance ?? bookingData.distance ?? 0);
+  if (!Number.isFinite(estimatedDistance) || estimatedDistance < 0) {
+    throw ApiError.badRequest('Invalid estimated distance');
+  }
   const fareDetails = await calculateFareFromSettings({
     vehicleType: bookingData.vehicleType,
-    distanceKm: bookingData.estimatedDistance || bookingData.distance || 0,
+    distanceKm: estimatedDistance,
   });
 
   const bookingIdStr = await generateBookingId();
@@ -36,6 +40,7 @@ const createBooking = asyncHandler(async (req, res) => {
     customer: customerId,
     bookingType: bookingData.bookingType || 'long_distance',
     ...bookingData,
+    estimatedDistance,
     baseFare: fareDetails.baseFare,
     distanceCharge: fareDetails.distanceCharge,
     pricePerKm: fareDetails.pricePerKm,

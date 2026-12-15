@@ -1,10 +1,11 @@
+import '../city_rides/city_rides_service.dart';
+import '../../core/data/driver_response.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/data/api_service.dart';
 import '../../app/theme.dart';
-import '../../core/data/mock_data.dart';
 import '../../core/models/ride.dart';
 import '../../core/widgets/card_decoration.dart';
 import '../../core/widgets/app_button.dart';
@@ -31,6 +32,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
   Map<String, dynamic>? _earning;
   Map<String, dynamic>? _rawBooking;
   bool _isLoading = true;
+  bool _accepting = false;
 
   @override
   void didChangeDependencies() {
@@ -58,19 +60,13 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
 
     final targetId = rideId ?? _ride?.id;
     if (targetId != null && targetId.isNotEmpty) {
-      // First check mock data if available
-      for (final r in MockData.rides) {
-        if (r.id == targetId) {
-          if (mounted && _ride == null) {
-            setState(() { _ride = r; _isLoading = false; });
-          }
-          break;
-        }
-      }
-
       // Fetch live details from backend API
       try {
         final res = await ApiService.get('/driver/bookings/rides/$targetId');
+        if (res.statusCode == 403 || res.statusCode == 404) {
+          if (mounted) setState(() { _ride = null; _isLoading = false; });
+          return;
+        }
         if (res.statusCode == 200) {
           final decoded = jsonDecode(res.body);
           if (decoded is Map<String, dynamic> && decoded['data'] != null) {
@@ -170,7 +166,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
                       Text('Ride Details', style: AppText.cardHeadline),
                       Text(
                         'Booking #$bookingId',
-                        style: TextStyle(color: AppColors.gold, fontSize: 12, fontWeight: FontWeight.bold),
+                        style: const TextStyle(color: AppColors.gold, fontSize: 12, fontWeight: FontWeight.bold),
                       ),
                     ],
                   ),
@@ -277,7 +273,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
                                     width: 1.5,
                                     height: 38,
                                     color: AppColors.divider),
-                                Icon(Icons.location_on, size: 12, color: AppColors.error),
+                                const Icon(Icons.location_on, size: 12, color: AppColors.error),
                               ],
                             ),
                             const SizedBox(width: 14),
@@ -312,8 +308,8 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceAround,
                           children: [
-                            _tripStat(Icons.route, '${r.distanceKm.toStringAsFixed(1)} km', 'Distance'),
-                            _tripStat(Icons.schedule, '${r.durationMin} min', 'Est. Time'),
+                            _tripStat(Icons.route, r.distanceKm <= 0 ? 'N/A' : '${r.distanceKm.toStringAsFixed(1)} km', 'Distance'),
+                            _tripStat(Icons.schedule, r.durationMin <= 0 ? 'N/A' : '${r.durationMin} min', 'Est. Time'),
                             _tripStat(Icons.calendar_today, _formatDate(r.dateTime), 'Trip Date'),
                           ],
                         ),
@@ -490,7 +486,10 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
                     const SizedBox(height: 24),
                     AppButton(
                       label: 'Accept Ride',
-                      onPressed: () async {
+                      isLoading: _accepting,
+                      onPressed: _accepting ? null : () async {
+                        if (_accepting) return;
+                        setState(() => _accepting = true);
                         try {
                           final res = await ApiService.post('/driver/bookings/rides/${r.id}/accept');
                           if (res.statusCode == 200) {
@@ -498,29 +497,42 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 const SnackBar(content: Text('Ride Accepted!'), backgroundColor: AppColors.success),
                               );
-                              context.pop();
+                              context.pop(true);
                             }
                           } else {
                             if (context.mounted) {
                               ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(content: Text('Failed to accept ride'), backgroundColor: Colors.red),
+                                SnackBar(content: Text(driverFailure(res.statusCode, res.body, action: 'accept ride')), backgroundColor: Colors.red),
                               );
+                              if (res.statusCode == 409 || res.statusCode == 404) {
+                                context.pop(true);
+                              }
                             }
                           }
                         } catch (e) {
                           if (context.mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
+                              const SnackBar(content: Text('Connection lost. Check My Rides before retrying.'), backgroundColor: Colors.red),
                             );
                           }
+                        } finally {
+                          if (mounted) setState(() => _accepting = false);
                         }
                       },
                     ),
                   ] else if (r.status == RideStatus.upcoming || r.status == RideStatus.ongoing) ...[
                     const SizedBox(height: 24),
                     AppButton(
-                      label: r.status == RideStatus.ongoing ? 'View Active Ride' : 'Start Journey',
-                      onPressed: () => context.push('/rides/current'),
+                      label: r.rawStatus == 'Awaiting Payment'
+                          ? 'View Payment'
+                          : r.status == RideStatus.ongoing ? 'View Active Ride' : 'Start Journey',
+                      onPressed: () async {
+                        final booking = _rawBooking;
+                        final city = booking != null &&
+                            CityRidesService.instance.selectActiveRide(booking);
+                        await context.push(city ? '/city-rides' : '/rides/current');
+                        if (context.mounted) context.pop(true);
+                      },
                     ),
                   ],
                 ],
@@ -581,7 +593,7 @@ class _RideDetailsScreenState extends State<RideDetailsScreen> {
       label = 'Upcoming';
     } else if (s == 'trip started' || s == 'in_progress' || s == 'awaiting payment') {
       color = AppColors.success;
-      label = 'Ongoing';
+      label = s == 'awaiting payment' ? 'Awaiting Payment' : 'Ongoing';
     } else if (s == 'trip completed' || s == 'completed') {
       color = AppColors.gold;
       label = 'Completed';

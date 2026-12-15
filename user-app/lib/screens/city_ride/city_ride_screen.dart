@@ -114,9 +114,12 @@ class _CityRideScreenState extends State<CityRideScreen> {
 
   Future<void> _initFlow() async {
     await UserSocketService.init();
+    if (!mounted) return;
     _bindSocketListeners();
     await _restoreActiveCityRideIfAny();
-    await _detectCurrentPickup();
+    if (!mounted) return;
+    if (_step == _CityStep.locations) await _detectCurrentPickup();
+    if (!mounted) return;
     _nearbyDriversTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted &&
           !_driverEndpointUnavailable &&
@@ -211,7 +214,9 @@ class _CityRideScreenState extends State<CityRideScreen> {
     final current = await CityRideService.getCurrentCityRide();
     if (current == null || !mounted) return;
     _applyBackendRide(current);
-    _startRidePolling();
+    if (_step != _CityStep.completed && _step != _CityStep.locations) {
+      _startRidePolling();
+    }
   }
 
   void _applyBackendRide(Map<String, dynamic> ride) {
@@ -309,7 +314,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
         );
         final latLng = LatLng(pos.latitude, pos.longitude);
         final addr = await PlacesService.reverseGeocode(latLng);
-        if (!mounted) return;
+        if (!mounted || _hasPickup || _step != _CityStep.locations) return;
         setState(() {
           _pickupLatLng = latLng;
           _pickupAddress = addr ??
@@ -318,6 +323,9 @@ class _CityRideScreenState extends State<CityRideScreen> {
         });
         _mapController?.animateCamera(CameraUpdate.newLatLngZoom(latLng, 14.5));
         await _fetchNearbyDrivers();
+        if (mounted && _dropLatLng != null && _step == _CityStep.locations) {
+          await _calculateEstimateAndRoute();
+        }
         return;
       }
     } catch (_) {}
@@ -325,15 +333,14 @@ class _CityRideScreenState extends State<CityRideScreen> {
     if (!mounted) return;
     if (!_hasPickup) {
       setState(() {
-        _pickupAddress = 'Navrangpura, Ahmedabad (Tap to change)';
-        _hasPickup = true;
+        _pickupAddress = 'Choose your pickup point';
       });
     }
     await _fetchNearbyDrivers();
   }
 
   Future<void> _fetchNearbyDrivers({bool force = false}) async {
-    if (_driverEndpointUnavailable && !force) return;
+    if (!_hasPickup || (_driverEndpointUnavailable && !force)) return;
     if (!mounted) return;
     setState(() {
       _loadingDrivers = true;
@@ -376,6 +383,13 @@ class _CityRideScreenState extends State<CityRideScreen> {
       hintText: isPickup ? 'Enter pickup point' : 'Enter nearby drop point',
     );
     if (result == null || !mounted) return;
+    final opposite = isPickup ? _dropLatLng : (_hasPickup ? _pickupLatLng : null);
+    if (opposite != null && result.latLng == opposite) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Choose a different pickup and destination.')),
+      );
+      return;
+    }
 
     setState(() {
       if (isPickup) {
@@ -400,8 +414,19 @@ class _CityRideScreenState extends State<CityRideScreen> {
   }
 
   Future<void> _calculateEstimateAndRoute() async {
-    if (_dropLatLng == null) return;
+    if (!mounted || !_hasPickup || _dropLatLng == null) return;
+    if (_pickupLatLng == _dropLatLng) {
+      setState(() {
+        _dropAddress = null;
+        _dropLatLng = null;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Choose a different pickup and destination.')),
+      );
+      return;
+    }
     setState(() {
+      _vehicles = [];
       _loadingEstimate = true;
       _estimateFallbackMessage = null;
       _step = _CityStep.selectRide;
@@ -623,8 +648,9 @@ class _CityRideScreenState extends State<CityRideScreen> {
       _activeMongoId = booking['_id']?.toString();
       _rideOtp = (booking['rideOtp'] ?? '').toString();
 
-      if (_activeBookingId != null)
+      if (_activeBookingId != null) {
         UserSocketService.joinRide(_activeBookingId!);
+      }
       if (_activeMongoId != null) UserSocketService.joinRide(_activeMongoId!);
 
       setState(() {
@@ -804,18 +830,24 @@ class _CityRideScreenState extends State<CityRideScreen> {
                   style: TextStyle(color: Colors.grey, fontSize: 13),
                 ),
                 const SizedBox(height: 12),
-                for (final r in reasons)
-                  RadioListTile<String>(
-                    value: r,
-                    groupValue: selected,
-                    activeColor: AppColors.primaryYellow,
-                    contentPadding: EdgeInsets.zero,
-                    dense: true,
-                    title: Text(r, style: const TextStyle(fontSize: 14)),
-                    onChanged: (v) {
-                      if (v != null) setModalState(() => selected = v);
-                    },
+                RadioGroup<String>(
+                  groupValue: selected,
+                  onChanged: (value) {
+                    if (value != null) setModalState(() => selected = value);
+                  },
+                  child: Column(
+                    children: [
+                      for (final reason in reasons)
+                        RadioListTile<String>(
+                          value: reason,
+                          activeColor: AppColors.primaryYellow,
+                          contentPadding: EdgeInsets.zero,
+                          dense: true,
+                          title: Text(reason, style: const TextStyle(fontSize: 14)),
+                        ),
+                    ],
                   ),
+                ),
                 if (selected == 'Other.') ...[
                   const SizedBox(height: 8),
                   TextField(
@@ -1694,7 +1726,9 @@ class _CityRideScreenState extends State<CityRideScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Row(
+                          Wrap(
+                            spacing: 6,
+                            crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
                               Text(
                                 v.name,
@@ -1703,9 +1737,8 @@ class _CityRideScreenState extends State<CityRideScreen> {
                                   fontSize: 15,
                                 ),
                               ),
-                              const SizedBox(width: 6),
                               Text(
-                                '· ${v.seats} seats',
+                                '${v.seats} seats',
                                 style: const TextStyle(
                                   fontSize: 12,
                                   color: Colors.black54,
@@ -1929,7 +1962,9 @@ class _CityRideScreenState extends State<CityRideScreen> {
                 : (selectedDriver != null
                     ? 'Request ${selectedDriver.fullName} · ₹${vehicle.fare}'
                     : 'Book ${vehicle.name} · ₹${vehicle.fare} (₹0 Advance)'),
-            onPressed: _isSubmitting ? null : _bookCityRide,
+            onPressed: _isSubmitting || categoryVehicles.isEmpty || !_hasPickup
+                ? null
+                : _bookCityRide,
           ),
         ],
       ],
@@ -2414,6 +2449,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
           mainAxisAlignment: MainAxisAlignment.center,
           children: List.generate(5, (i) {
             return IconButton(
+              tooltip: i == 0 ? '1 star' : '${i + 1} stars',
               onPressed: () => setState(() => _rating = i + 1),
               icon: Icon(
                 i < _rating ? Icons.star_rounded : Icons.star_border_rounded,

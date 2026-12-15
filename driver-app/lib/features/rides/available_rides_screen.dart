@@ -1,3 +1,4 @@
+import '../../core/data/driver_response.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -23,6 +24,7 @@ class _AvailableRidesScreenState extends State<AvailableRidesScreen> {
   String _errorMsg = '';
   List<dynamic> _availableRides = [];
   String? _acceptingRideId;
+  bool _blocked = false;
 
   @override
   void initState() {
@@ -41,6 +43,7 @@ class _AvailableRidesScreenState extends State<AvailableRidesScreen> {
       final res = await ApiService.get('/driver/bookings/rides/available');
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body)['data'];
+        _blocked = data?['blockedByActiveRide'] == true;
         if (data != null && data['rides'] != null) {
           _availableRides = data['rides'];
         }
@@ -81,7 +84,7 @@ class _AvailableRidesScreenState extends State<AvailableRidesScreen> {
         context.pushReplacement('/tabs?tab=1'); // Go to My Rides
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Failed to accept ride. It may no longer be available.')),
+          SnackBar(content: Text(driverFailure(res.statusCode, res.body, action: 'accept ride'))),
         );
         _onRefresh();
       }
@@ -131,12 +134,12 @@ class _AvailableRidesScreenState extends State<AvailableRidesScreen> {
                   onRefresh: _onRefresh,
                   child: _availableRides.isEmpty
                       ? ListView(
-                          children: const [
-                            SizedBox(height: 100),
+                          children: [
+                            const SizedBox(height: 100),
                             EmptyState(
                               icon: Icons.radar,
-                              title: 'No requests right now',
-                              subtitle: 'When passengers request rides in your area, they will appear here.',
+                              title: _blocked ? 'Active ride in progress' : 'No requests right now',
+                              subtitle: _blocked ? 'Open My Rides to finish your trips or check payment.' : 'When passengers request rides in your area, they will appear here.',
                             )
                           ],
                         )

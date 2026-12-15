@@ -76,7 +76,7 @@ class Ride {
     RideStatus parseStatus(String? s) {
       if (s == 'Searching Driver') return RideStatus.available;
       if (s == 'Confirmed' || s == 'Driver Assigned' || s == 'Driver Arriving' || s == 'Driver Accepted' || s == 'Driver Arrived') return RideStatus.upcoming;
-      if (s == 'Trip Started') return RideStatus.ongoing;
+      if (s == 'Trip Started' || s == 'Awaiting Payment') return RideStatus.ongoing;
       if (s == 'Trip Completed') return RideStatus.completed;
       if (s != null && s.contains('Cancel')) return RideStatus.cancelled;
       return RideStatus.upcoming; // fallback
@@ -84,7 +84,7 @@ class Ride {
 
     final double estFare = (json['estimatedFare'] ?? json['fare'] ?? 0).toDouble();
     final double finFare = (json['finalFare'] ?? 0).toDouble();
-    final double dist = (json['estimatedDistance'] ?? json['distanceKm'] ?? 0).toDouble();
+    final double dist = (json['estimatedDistance'] ?? json['distanceKm'] ?? json['distance'] ?? 0).toDouble();
 
     return Ride(
       id: json['bookingId'] ?? json['_id'] ?? '',
@@ -101,8 +101,8 @@ class Ride {
       pricePerKm: (json['pricePerKm'] ?? 15).toDouble(),
       estimatedFare: estFare,
       finalFare: finFare,
-      distanceKm: dist > 1000 ? dist / 1000.0 : dist,
-      durationMin: ((json['estimatedDuration'] ?? 0) / 60.0).round(),
+      distanceKm: dist,
+      durationMin: (json['estimatedDuration'] ?? json['durationMin'] ?? 0).round(),
       dateTime: json['pickupDate'] != null ? DateTime.tryParse(json['pickupDate'].toString()) ?? DateTime.now() : DateTime.now(),
       vehicleModel: json['vehicleType'] ?? '',
       vehicleNumber: '',

@@ -10,6 +10,30 @@ const ApiError = require('../utils/ApiError');
 const asyncHandler = require('../utils/asyncHandler');
 const { RIDE_STATUS, ONLINE_STATUS, AVAILABILITY_STATUS } = require('../utils/constants');
 
+// Keep the rides that block acceptance visible in My Rides, including
+// trips waiting for payment after the driver's day has rolled over.
+const activeStatuses = [
+  RIDE_STATUS.DRIVER_ACCEPTED, RIDE_STATUS.CONFIRMED, RIDE_STATUS.DRIVER_ARRIVING,
+  RIDE_STATUS.DRIVER_ARRIVED, RIDE_STATUS.TRIP_STARTED, RIDE_STATUS.AWAITING_PAYMENT,
+];
+
+const remainingRide = driver => Booking.exists({ driver, rideStatus: { $in: activeStatuses } });
+
+const refreshAvailability = async driver => {
+  const busy = await remainingRide(driver);
+  await Driver.findByIdAndUpdate(driver, {
+    availabilityStatus: busy ? AVAILABILITY_STATUS.BUSY : AVAILABILITY_STATUS.AVAILABLE,
+  });
+};
+
+// Open offers are distinct from a driver's personal booking history.
+const openOffer = driverId => ({
+  driver: null,
+  rideStatus: RIDE_STATUS.SEARCHING_DRIVER,
+  rejectedDrivers: { $ne: driverId },
+  targetDriver: { $in: [null, driverId] },
+});
+
 const getBookingQuery = (idParam) => {
   const isObjectId = /^[a-fA-F0-9]{24}$/.test(idParam);
   return isObjectId ? { _id: idParam } : { bookingId: idParam };
@@ -42,19 +66,14 @@ const toggleStatus = asyncHandler(async (req, res) => {
  */
 const getCurrentRide = asyncHandler(async (req, res) => {
   const driverId = req.user._id;
+  const selected = req.query?.bookingId;
+  if (selected !== undefined && (typeof selected !== 'string' || !selected.trim())) {
+    throw ApiError.badRequest('Invalid booking ID');
+  }
   const ride = await Booking.findOne({
+    ...(selected ? getBookingQuery(selected) : {}),
     driver: driverId,
-    rideStatus: { 
-      $in: [
-        RIDE_STATUS.DRIVER_ASSIGNED, 
-        RIDE_STATUS.DRIVER_ACCEPTED, 
-        RIDE_STATUS.CONFIRMED, 
-        RIDE_STATUS.DRIVER_ARRIVING, 
-        RIDE_STATUS.DRIVER_ARRIVED,
-        RIDE_STATUS.TRIP_STARTED,
-        RIDE_STATUS.AWAITING_PAYMENT,
-      ] 
-    }
+    rideStatus: { $in: [RIDE_STATUS.DRIVER_ASSIGNED, ...activeStatuses] }
   }).populate('customer', 'fullName phoneNumber ridePin profileImage');
 
   return sendSuccess(res, 200, 'Current ride fetched', { ride });
@@ -70,88 +89,50 @@ const acceptRide = asyncHandler(async (req, res) => {
 
   if (!booking) throw ApiError.notFound('Booking not found');
 
-  // If it's a broadcast request
-  if (booking.rideStatus === RIDE_STATUS.SEARCHING_DRIVER) {
-    const activeRideCount = await Booking.countDocuments({
-      driver: driverId,
-      rideStatus: { $in: [RIDE_STATUS.DRIVER_ACCEPTED, RIDE_STATUS.CONFIRMED, RIDE_STATUS.DRIVER_ARRIVING, RIDE_STATUS.TRIP_STARTED] }
-    });
-
-    if (activeRideCount > 0) throw ApiError.badRequest('You already have an active ride');
-
-    // Atomically update to prevent race conditions when multiple drivers accept simultaneously
-    const updatedBooking = await Booking.findOneAndUpdate(
-      { _id: booking._id, rideStatus: RIDE_STATUS.SEARCHING_DRIVER },
-      { 
-        $set: { 
-          driver: driverId, 
-          rideStatus: RIDE_STATUS.DRIVER_ACCEPTED, 
-          acceptedAt: new Date(), 
-          assignedAt: new Date() 
-        } 
-      },
-      { new: true }
-    );
-
-    if (!updatedBooking) {
-       throw ApiError.badRequest('Ride is no longer available. Another driver accepted it first.');
-    }
-
-    await Driver.findByIdAndUpdate(driverId, { availabilityStatus: AVAILABILITY_STATUS.BUSY });
-
-    await addTimelineEntry(updatedBooking._id, 'Driver Accepted', driverId, 'Driver accepted the broadcasted ride');
-    
-    // Notify other drivers who got the same broadcast that the ride is taken
-    const broadcastedIds = global._broadcastMap?.get(updatedBooking._id.toString()) || [];
-    notifyOtherDriversRideTaken(broadcastedIds, driverId, updatedBooking.bookingId);
-    if (global._broadcastMap) global._broadcastMap.delete(updatedBooking._id.toString());
-
-    // Notify the customer in real time that a driver has been assigned
-    if (updatedBooking.customer) {
-      const driverDoc = await Driver.findById(driverId).select('fullName phoneNumber profileImage vehicle currentLocation');
-      if (driverDoc) {
-        await notifyCustomerDriverAssigned(updatedBooking.customer, updatedBooking, driverDoc);
-      }
-    }
-
-    // Stop the 2-minute fallback timer
-    clearAssignmentTimer(updatedBooking._id);
-
-    return sendSuccess(res, 200, 'Ride accepted successfully', { booking: updatedBooking });
+  const mine = booking.driver?.toString() === driverId.toString();
+  const broadcast = booking.rideStatus === RIDE_STATUS.SEARCHING_DRIVER;
+  const accepted = (ride) => sendSuccess(res, 200, 'Ride accepted successfully', { booking: ride });
+  if (mine && booking.rideStatus === RIDE_STATUS.DRIVER_ACCEPTED) return accepted(booking);
+  if (!broadcast && !(mine && booking.rideStatus === RIDE_STATUS.DRIVER_ASSIGNED)) {
+    throw ApiError.conflict('This ride is no longer available.');
   }
 
-  // Fallback for manually assigned rides by admin
-  if (booking.driver?.toString() === driverId.toString() && booking.rideStatus === RIDE_STATUS.DRIVER_ASSIGNED) {
-    const activeRideCount = await Booking.countDocuments({
-      driver: driverId,
-      rideStatus: { $in: [RIDE_STATUS.DRIVER_ACCEPTED, RIDE_STATUS.CONFIRMED, RIDE_STATUS.DRIVER_ARRIVING, RIDE_STATUS.TRIP_STARTED] }
-    });
+  const active = await Booking.exists({
+    driver: driverId,
+    _id: { $ne: booking._id },
+    rideStatus: { $in: activeStatuses },
+  });
+  if (active) throw ApiError.conflict('You already have an active ride. Open My Rides to finish it or check payment.');
 
-    if (activeRideCount > 0) throw ApiError.badRequest('You already have an active ride');
+  const now = new Date();
+  const changes = { driver: driverId, rideStatus: RIDE_STATUS.DRIVER_ACCEPTED, acceptedAt: now };
+  if (broadcast) changes.assignedAt = now;
+  else if (booking.assignedAt) changes.driverResponseTime = now - booking.assignedAt;
 
-    booking.rideStatus = RIDE_STATUS.DRIVER_ACCEPTED;
-    booking.acceptedAt = new Date();
-    if (booking.assignedAt) {
-      booking.driverResponseTime = booking.acceptedAt.getTime() - booking.assignedAt.getTime();
-    }
-    await booking.save();
-
-    await Driver.findByIdAndUpdate(driverId, { availabilityStatus: AVAILABILITY_STATUS.BUSY });
-
-    await addTimelineEntry(booking._id, 'Driver Accepted', driverId, 'Driver accepted the manually assigned ride');
-
-    // Notify the customer in real time
-    if (booking.customer) {
-      const driverDoc = await Driver.findById(driverId).select('fullName phoneNumber profileImage vehicle');
-      if (driverDoc) {
-        await notifyCustomerDriverAssigned(booking.customer, booking, driverDoc);
-      }
-    }
-
-    return sendSuccess(res, 200, 'Ride accepted successfully', { booking });
+  // Check eligibility again at the write, including targeted city requests.
+  const eligibility = broadcast
+    ? openOffer(driverId)
+    : { driver: driverId };
+  const ride = await Booking.findOneAndUpdate(
+    { _id: booking._id, rideStatus: booking.rideStatus, ...eligibility },
+    { $set: changes },
+    { new: true }
+  );
+  if (!ride) {
+    const retry = await Booking.findOne({ _id: booking._id, driver: driverId, rideStatus: RIDE_STATUS.DRIVER_ACCEPTED });
+    if (retry) return accepted(retry);
+    throw ApiError.conflict('This ride is no longer available.');
   }
 
-  throw ApiError.badRequest(`Cannot accept. Ride is currently ${booking.rideStatus} or not assigned to you`);
+  clearAssignmentTimer(ride._id);
+  await Driver.findByIdAndUpdate(driverId, { availabilityStatus: AVAILABILITY_STATUS.BUSY });
+  await addTimelineEntry(ride._id, 'Driver Accepted', driverId, broadcast ? 'Accepted broadcast ride' : 'Accepted assigned ride');
+  const key = ride._id.toString();
+  const recipients = global._broadcastMap?.get(key);
+  if (recipients?.length) notifyOtherDriversRideTaken(recipients, driverId, ride.bookingId);
+  global._broadcastMap?.delete(key);
+  if (ride.customer) await notifyCustomerDriverAssigned(ride.customer, ride, req.user);
+  return accepted(ride);
 });
 
 /**
@@ -405,8 +386,7 @@ const completeRide = asyncHandler(async (req, res) => {
   
   await generateEarningRecord(booking, platformFee, booking.paymentMethod === 'Cash').catch(err => console.error('Earning error:', err));
 
-  // Mark driver available again
-  await Driver.findByIdAndUpdate(driverId, { availabilityStatus: AVAILABILITY_STATUS.AVAILABLE });
+  await refreshAvailability(driverId);
 
   await addTimelineEntry(booking._id, 'Trip Completed', driverId, 'Driver completed the trip');
 
@@ -466,7 +446,7 @@ const cancelRide = asyncHandler(async (req, res) => {
   }
   await booking.save();
 
-  await Driver.findByIdAndUpdate(driverId, { availabilityStatus: AVAILABILITY_STATUS.AVAILABLE });
+  await refreshAvailability(driverId);
 
   const timelineNote = details ? `${cancellationText} — Details: ${details}` : cancellationText;
   await addTimelineEntry(booking._id, 'Cancelled by Driver', driverId, timelineNote);
@@ -516,7 +496,13 @@ const cancelRide = asyncHandler(async (req, res) => {
  */
 const getRideHistory = asyncHandler(async (req, res) => {
   const driverId = req.user._id;
-  const rides = await Booking.find({ driver: driverId, rideStatus: { $in: [RIDE_STATUS.TRIP_COMPLETED, RIDE_STATUS.CANCELLED_BY_DRIVER, RIDE_STATUS.CANCELLED_BY_CUSTOMER, RIDE_STATUS.CANCELLED_BY_ADMIN] } }).sort({ createdAt: -1 });
+  const rides = await Booking.find({
+    driver: driverId,
+    rideStatus: { $in: [
+      ...activeStatuses, RIDE_STATUS.DRIVER_ASSIGNED, RIDE_STATUS.TRIP_COMPLETED,
+      RIDE_STATUS.CANCELLED_BY_DRIVER, RIDE_STATUS.CANCELLED_BY_CUSTOMER, RIDE_STATUS.CANCELLED_BY_ADMIN,
+    ] },
+  }).select('-rideOtp').sort({ createdAt: -1 });
   return sendSuccess(res, 200, 'Ride history fetched', { rides });
 });
 
@@ -526,17 +512,21 @@ const getRideHistory = asyncHandler(async (req, res) => {
  */
 const getAvailableRides = asyncHandler(async (req, res) => {
   const driverId = req.user._id;
+  if (await remainingRide(driverId)) {
+    return sendSuccess(res, 200, 'Finish your active rides before accepting another.', {
+      rides: [], blockedByActiveRide: true,
+    });
+  }
   // Available rides only from the last 24 hours so drivers get fresh daily requests
   const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
   const rides = await Booking.find({ 
-    rideStatus: RIDE_STATUS.SEARCHING_DRIVER, 
+    ...openOffer(driverId),
     bookingType: { $ne: 'tour_package' },
-    rejectedDrivers: { $ne: driverId },
-    $or: [{ targetDriver: null }, { targetDriver: { $exists: false } }, { targetDriver: driverId }],
     createdAt: { $gte: twentyFourHoursAgo }
   })
+    .select('-rideOtp -rejectedDrivers')
     .sort({ createdAt: -1 })
-    .populate('customer', 'fullName phoneNumber profileImage rating');
+    .populate('customer', 'fullName profileImage rating');
   return sendSuccess(res, 200, 'Available rides fetched', { rides });
 });
 
@@ -547,14 +537,15 @@ const getAvailableRides = asyncHandler(async (req, res) => {
 const getRideDetails = asyncHandler(async (req, res) => {
   const driverId = req.user._id;
   const { id } = req.params;
-  const mongoose = require('mongoose');
-
-  const query = mongoose.Types.ObjectId.isValid(id)
-    ? { _id: id }
-    : { bookingId: id };
-
-  const booking = await Booking.findOne(query)
-    .populate('customer', 'fullName phoneNumber email rating profileImage')
+  const booking = await Booking.findOne({
+    ...getBookingQuery(id),
+    $or: [
+      { driver: driverId },
+      { ...openOffer(driverId), createdAt: { $gte: new Date(Date.now() - 86400000) } },
+    ],
+  })
+    .select('-rideOtp -rejectedDrivers')
+    .populate('customer', 'fullName phoneNumber rating profileImage')
     .populate('driver', 'fullName phoneNumber vehicle rating driverStatus')
     .populate('tourPackage', 'title days nights destinations imageUrl includes');
 
@@ -579,11 +570,12 @@ const getRideDetails = asyncHandler(async (req, res) => {
  * @access  Private (Driver)
  */
 const getUnassignedTourPackages = asyncHandler(async (req, res) => {
-  // Return all unassigned tour packages
-  const packages = await Booking.find({ 
-    bookingType: 'tour_package', 
-    rideStatus: RIDE_STATUS.SEARCHING_DRIVER 
-  }).sort({ createdAt: -1 })
+  if (await remainingRide(req.user._id)) {
+    return sendSuccess(res, 200, 'Finish your active rides first.', { packages: [] });
+  }
+  const packages = await Booking.find({
+    ...openOffer(req.user._id), bookingType: 'tour_package',
+  }).select('-rideOtp -rejectedDrivers').sort({ createdAt: -1 })
     .populate('customer', 'fullName')
     .populate('tourPackage', 'title days nights destinations imageUrl includes');
     

@@ -13,6 +13,27 @@ class AuthService {
   static const String _refreshTokenKey = 'driver_refresh_token';
   static const FlutterSecureStorage _secureStorage = FlutterSecureStorage();
   static final ValueNotifier<bool?> authState = ValueNotifier<bool?>(null);
+  // Changes only on account transitions, not access-token renewal.
+  static final session = ValueNotifier<int>(0);
+  static const legacyRideCache = 'golongdrive_completed_city_rides';
+
+  static void _resetSession() {
+    _refreshInProgress = null;
+    _refreshUnavailableUntil = null;
+    session.value++;
+  }
+
+  static Future<void> signIn(String userId, String token, String? cookie) async {
+    if (userId.isEmpty || token.isEmpty) throw const FormatException('Missing driver identity');
+    _resetSession();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(legacyRideCache);
+    await _secureStorage.delete(key: _refreshTokenKey);
+    await saveUserId(userId);
+    await saveRefreshTokenFromCookie(cookie);
+    await saveToken(token);
+  }
+
   static Future<String?>? _refreshInProgress;
   static DateTime? _refreshUnavailableUntil;
   
@@ -123,7 +144,9 @@ class AuthService {
   }
 
   static Future<String?> _performTokenRefresh() async {
+    final started = session.value;
     final refreshToken = await _secureStorage.read(key: _refreshTokenKey);
+    if (started != session.value) return null;
     if (refreshToken == null || refreshToken.isEmpty) {
       _refreshUnavailableUntil =
           DateTime.now().add(const Duration(seconds: 30));
@@ -138,6 +161,7 @@ class AuthService {
         )
         .timeout(const Duration(seconds: 30));
 
+    if (started != session.value) return null;
     if (response.statusCode == 200) {
       final body = jsonDecode(response.body) as Map<String, dynamic>;
       final data = body['data'];
@@ -192,7 +216,9 @@ class AuthService {
   }
 
   static Future<void> clearAuth() async {
+    _resetSession();
     final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(legacyRideCache);
     await prefs.remove(_tokenKey);
     await prefs.remove(_userIdKey);
     await _secureStorage.delete(key: _tokenKey);

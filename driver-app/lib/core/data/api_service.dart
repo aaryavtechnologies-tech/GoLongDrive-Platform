@@ -12,7 +12,9 @@ class ApiService {
   static int _requestCounter = 0;
 
   static Future<Map<String, String>> _getHeaders({Map<String, String>? extraHeaders}) async {
+    final started = AuthService.session.value;
     final token = await AuthService.getAccessTokenForRequest();
+    if (started != AuthService.session.value) throw const FormatException("Session changed");
     final headers = <String, String>{
       'Content-Type': 'application/json',
       'Accept': 'application/json',
@@ -31,7 +33,13 @@ class ApiService {
     Map<String, String> headers,
     Future<http.Response> Function(Map<String, String>) send,
   ) async {
+    final started = AuthService.session.value;
+    void requireSameSession() {
+      if (started != AuthService.session.value) throw const FormatException('Session changed');
+    }
+
     var response = await send(headers).timeout(timeoutDuration);
+    requireSameSession();
     if (response.statusCode != 401 ||
         headers['Authorization'] == null ||
         _isSensitiveAuthEndpoint(url)) {
@@ -39,8 +47,10 @@ class ApiService {
     }
 
     final token = await AuthService.refreshAccessToken();
+    requireSameSession();
     if (token == null || token.isEmpty) {
       if (!await AuthService.hasRefreshToken()) {
+        requireSameSession();
         await AuthService.clearAuth();
       }
       return response;
@@ -50,6 +60,7 @@ class ApiService {
       ...headers,
       'Authorization': 'Bearer $token',
     }).timeout(timeoutDuration);
+    requireSameSession();
     if (response.statusCode == 401) {
       await AuthService.clearAuth();
     }

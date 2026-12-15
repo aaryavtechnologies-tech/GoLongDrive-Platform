@@ -43,8 +43,8 @@ router.post('/rides/:id/cancel', isDriver, cancelRide);
 router.patch('/rides/:id/cancel', isDriver, cancelRide);
 router.get('/rides/history', isDriver, getRideHistory);
 router.get('/rides/available', isDriver, getAvailableRides);
-router.get('/rides/:id', isDriver, getRideDetails);
 router.get('/rides/available-packages', isDriver, getUnassignedTourPackages);
+router.get('/rides/:id', isDriver, getRideDetails);
 router.get('/dashboard', isDriver, getDashboardStats);
 
 module.exports = router;

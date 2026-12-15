@@ -9,7 +9,7 @@ const { generateBookingId, addTimelineEntry, emitBookingEvent, broadcastRideRequ
 const { sendSuccess } = require('../helpers/response.helper');
 const ApiError = require('../utils/ApiError');
 const asyncHandler = require('../utils/asyncHandler');
-const { RIDE_STATUS, PAYMENT_STATUS, PAYMENT_METHODS } = require('../utils/constants');
+const { RIDE_STATUS, PAYMENT_STATUS, PAYMENT_METHODS, ROLES } = require('../utils/constants');
 
 /**
  * Helper to get the correct query for booking lookup (handles both _id and bookingId)
@@ -244,8 +244,16 @@ const bookRide = asyncHandler(async (req, res) => {
 /**
  * GET /api/v1/rides/:id
  */
+const participantQuery = req => {
+  const query = getBookingQuery(req.params.id);
+  if (req.user.role === ROLES.ADMIN) return query;
+  if (req.user.role === ROLES.DRIVER) return { ...query, driver: req.user._id };
+  if (req.user.role === ROLES.CUSTOMER) return { ...query, customer: req.user._id };
+  throw ApiError.forbidden('Access denied');
+};
+
 const getRideDetails = asyncHandler(async (req, res) => {
-  const booking = await Booking.findOne(getBookingQuery(req.params.id))
+  const booking = await Booking.findOne(participantQuery(req))
     .populate('customer', 'fullName email phoneNumber ridePin')
     .populate('driver', 'fullName phoneNumber profileImage vehicle rating');
 
@@ -258,7 +266,7 @@ const getRideDetails = asyncHandler(async (req, res) => {
  * GET /api/v1/rides/:id/boarding-pass
  */
 const getBoardingPass = asyncHandler(async (req, res) => {
-  const booking = await Booking.findOne(getBookingQuery(req.params.id))
+  const booking = await Booking.findOne(participantQuery(req))
     .populate('customer', 'fullName email phoneNumber ridePin')
     .populate('driver', 'fullName phoneNumber profileImage vehicle rating');
 

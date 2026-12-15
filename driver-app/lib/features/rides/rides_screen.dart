@@ -28,8 +28,10 @@ class _RidesScreenState extends State<RidesScreen> {
   String? _filter; // null means 'All'
   bool _loading = true;
   bool _refreshing = false;
+  bool _blockedByActiveRide = false;
   String _errorMsg = '';
   List<dynamic> _allRides = [];
+  List<dynamic> _offers = [];
 
   @override
   void initState() {
@@ -62,12 +64,15 @@ class _RidesScreenState extends State<RidesScreen> {
         ApiService.get('/driver/bookings/rides/available'),
       ]);
 
-      List<dynamic> combined = [];
+      final assigned = <dynamic>[];
+      final offers = <dynamic>[];
+      _blockedByActiveRide = false;
 
       if (futures[0].statusCode == 200) {
         final data = jsonDecode(futures[0].body)['data'];
         if (data != null && data['rides'] != null) {
-          combined.addAll(data['rides']);
+          assigned.addAll(data['rides']);
+          _cityRidesService.replaceCompletedHistory(assigned);
         }
       } else {
         throw Exception('Failed to load rides history');
@@ -75,13 +80,14 @@ class _RidesScreenState extends State<RidesScreen> {
 
       if (futures[1].statusCode == 200) {
         final data = jsonDecode(futures[1].body)['data'];
+        _blockedByActiveRide = data?['blockedByActiveRide'] == true;
         if (data != null && data['rides'] != null) {
-          combined.addAll(data['rides']);
+          offers.addAll(data['rides']);
         }
       }
 
       // Sort: Active rides first, then newest first
-      combined.sort((a, b) {
+      assigned.sort((a, b) {
         final aActive = _isActiveStatus((a['rideStatus'] ?? '').toString());
         final bActive = _isActiveStatus((b['rideStatus'] ?? '').toString());
         if (aActive && !bActive) return -1;
@@ -92,7 +98,8 @@ class _RidesScreenState extends State<RidesScreen> {
         return bDate.compareTo(aDate);
       });
 
-      _allRides = combined;
+      _allRides = assigned;
+      _offers = offers;
     } catch (e) {
       if (mounted) {
         setState(() =>
@@ -110,7 +117,8 @@ class _RidesScreenState extends State<RidesScreen> {
 
   bool _isActiveStatus(String status) {
     final s = status.toLowerCase();
-    return s == 'in_progress' ||
+    return status == 'Driver Assigned' ||
+        s == 'in_progress' ||
         status == 'Trip Started' ||
         s == 'trip_started' ||
         s == 'driver_accepted' ||
@@ -147,6 +155,7 @@ class _RidesScreenState extends State<RidesScreen> {
   }
 
   List<dynamic> get _filtered {
+    if (_filter == 'Available') return _offers.where(_isWithin24Hours).toList();
     // Apply 24h clearing filter first
     final activeOrRecent = _allRides.where(_isWithin24Hours).toList();
 
@@ -156,12 +165,9 @@ class _RidesScreenState extends State<RidesScreen> {
       final status = (r['rideStatus'] ?? '').toString();
       final s = status.toLowerCase();
 
-      if (_filter == 'Available') {
-        return status == 'Searching Driver' || s == 'searching_driver' || s == 'available' || s == 'pending';
-      }
       if (_filter == 'Upcoming') {
         return ['driver_accepted', 'driver_arriving', 'driver_arrived', 'confirmed'].contains(s) ||
-               ['Driver Accepted', 'Driver Arriving', 'Driver Arrived', 'Confirmed'].contains(status);
+               ['Driver Assigned', 'Driver Accepted', 'Driver Arriving', 'Driver Arrived', 'Confirmed'].contains(status);
       }
       if (_filter == 'Ongoing') {
         return status == 'Trip Started' || s == 'in_progress' || s == 'trip_started' || status == 'Awaiting Payment';
@@ -191,7 +197,7 @@ class _RidesScreenState extends State<RidesScreen> {
                   children: [
                     Text('My Rides', style: AppText.cardHeadline),
                     const SizedBox(height: 2),
-                    Text('Active & last 24h requests • Refreshes daily',
+                    Text(_filter == 'Available' ? 'Open requests from the last 24 hours' : 'Active trips and the last 24 hours',
                         style: TextStyle(color: AppColors.textSecondary, fontSize: 11)),
                   ],
                 ),
@@ -208,7 +214,7 @@ class _RidesScreenState extends State<RidesScreen> {
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 24),
               children: [
-                _filterChip('All', null),
+                _filterChip('My trips', null),
                 const SizedBox(width: 8),
                 _filterChip('Available', 'Available'),
                 const SizedBox(width: 8),
@@ -225,6 +231,14 @@ class _RidesScreenState extends State<RidesScreen> {
             ),
           ),
           const SizedBox(height: 8),
+          if (_blockedByActiveRide)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+              child: Text(
+                'Finish your active rides before accepting another. Check Upcoming and Ongoing for pending trips and payments.',
+                style: TextStyle(color: AppColors.textSecondary),
+              ),
+            ),
           Expanded(
             child: _filter == 'City Rides'
                 ? ValueListenableBuilder<List<CityRideRequest>>(
@@ -437,15 +451,21 @@ class _RidesScreenState extends State<RidesScreen> {
     final fare = (ride['finalFare'] ?? ride['estimatedFare'] ?? 0).toDouble();
     final pickup = ride['pickupAddress'] ?? ride['pickupLocation']?['address'] ?? 'Unknown Pickup';
     final drop = ride['dropAddress'] ?? ride['dropoffLocation']?['address'] ?? 'Unknown Dropoff';
-    final dist = (ride['distance'] ?? 0).toDouble();
+    final dist = (ride['estimatedDistance'] ?? ride['distanceKm'] ?? ride['distance'] ?? 0).toDouble();
     final date = ride['createdAt'] != null
         ? DateTime.parse(ride['createdAt'])
         : DateTime.now();
 
     return InkWell(
       borderRadius: BorderRadius.circular(20),
-      onTap: () =>
-          context.push('/rides/details', extra: {'rideId': ride['_id'], 'ride': ride}),
+      onTap: () async {
+        final changed = await context.push<bool>('/rides/details',
+            extra: {'rideId': ride['_id'], 'ride': ride});
+        if (changed == true && mounted) {
+          setState(() => _filter = null);
+          await _onRefresh();
+        }
+      },
       child: Container(
         padding: const EdgeInsets.all(18),
         decoration: cardDecoration(radius: 20),
@@ -503,7 +523,7 @@ class _RidesScreenState extends State<RidesScreen> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
-                  'Customer · ${dist.toStringAsFixed(1)} km',
+                  dist > 0 ? 'Customer · ${dist.toStringAsFixed(1)} km' : 'Customer',
                   style: TextStyle(color: AppColors.textMuted, fontSize: 12),
                 ),
                 Text(
@@ -533,7 +553,7 @@ class _RidesScreenState extends State<RidesScreen> {
       label = 'Upcoming';
     } else if (statusStr == 'Trip Started' || s == 'in_progress' || s == 'trip_started' || statusStr == 'Awaiting Payment') {
       color = AppColors.success;
-      label = 'Ongoing';
+      label = statusStr == 'Awaiting Payment' ? 'Awaiting Payment' : 'Ongoing';
     } else if (statusStr == 'Trip Completed' || s == 'trip_completed' || s == 'completed') {
       color = AppColors.gold;
       label = 'Completed';

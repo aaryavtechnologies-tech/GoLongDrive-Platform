@@ -7,7 +7,22 @@ import 'city_ride_model.dart';
 
 class CityRidesService {
   CityRidesService._();
-  static final CityRidesService instance = CityRidesService._();
+  static CityRidesService? _instance;
+  static CityRidesService get instance {
+    if (_instance == null) {
+      AuthService.session.addListener(_discardPreviousDriver);
+      _instance = CityRidesService._();
+    }
+    return _instance!;
+  }
+
+  static void _discardPreviousDriver() {
+    final previous = _instance!;
+    _instance = CityRidesService._();
+    previous.incomingRequests.value = [];
+    previous.activeRide.value = null;
+    previous.completedRides.value = [];
+  }
 
   final ValueNotifier<List<CityRideRequest>> incomingRequests =
       ValueNotifier([]);
@@ -16,12 +31,17 @@ class CityRidesService {
 
   bool _initialized = false;
   bool _refreshingCurrentRide = false;
-  static const String _completedRidesKey = 'golongdrive_completed_city_rides';
+  final int _session = AuthService.session.value;
+  bool get _current => _session == AuthService.session.value;
 
   Future<void> initialize() async {
-    if (_initialized) return;
+    if (!_current || _initialized) return;
     _initialized = true;
-    await _loadCompletedRides();
+    // The old device-wide cache has no owner. Reload history from the
+    // authenticated driver endpoint instead of guessing whose rides it held.
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(AuthService.legacyRideCache);
+    if (!_current) return;
     await _loadLiveCompletedRides();
     await refreshCurrentActiveCityRide();
     // Always do a live fetch on first init — do NOT fall back to demo data here;
@@ -35,20 +55,41 @@ class CityRidesService {
     await refreshIncomingRequests();
   }
 
+  // Keep the selected trip when a driver has more than one unfinished ride.
+  bool selectActiveRide(Map<String, dynamic> booking) {
+    if (!_current || !_isCityRide(booking) || booking['bookingType'] == null) return false;
+    final ride = CityRideRequest.fromApiJson(booking);
+    if (ride.id.isEmpty || ride.status == CityRideStatus.pending ||
+        ride.status == CityRideStatus.cancelled || ride.status == CityRideStatus.completed) {
+      return false;
+    }
+    activeRide.value = ride;
+    return true;
+  }
+
   /// Check if the driver already has an active city ride on the backend
   Future<void> refreshCurrentActiveCityRide() async {
     if (_refreshingCurrentRide) return;
     _refreshingCurrentRide = true;
     try {
+      if (!_current) return;
       final token = await AuthService.getToken();
+      if (!_current) return;
       if (token == null || token.isEmpty) return;
 
-      final response = await ApiService.get('/driver/bookings/rides/current');
+      final previous = activeRide.value;
+      final selected = previous != null && !previous.isDemo &&
+          previous.status != CityRideStatus.completed &&
+          previous.status != CityRideStatus.cancelled ? previous.id : null;
+      final query = selected == null ? '' : '?bookingId=${Uri.encodeQueryComponent(selected)}';
+      final response = await ApiService.get('/driver/bookings/rides/current$query');
+      if (!identical(previous, activeRide.value)) return;
       if (response.statusCode >= 200 && response.statusCode < 300) {
         final decoded = jsonDecode(response.body) as Map<String, dynamic>;
         final rawRide = decoded['data']?['ride'];
         if (rawRide is Map<String, dynamic> && _isCityRide(rawRide)) {
           final parsed = CityRideRequest.fromApiJson(rawRide);
+          if (selected != null && selected != parsed.id) return;
           if (parsed.id.isNotEmpty &&
               parsed.status != CityRideStatus.completed &&
               parsed.status != CityRideStatus.cancelled) {
@@ -79,6 +120,7 @@ class CityRidesService {
   /// When false (default), checks bookingType/tripType to filter city vs long-distance.
   /// Returns false for non-city bookings so the dashboard keeps its intercity flow.
   bool ingestSocketRequest(Map<String, dynamic> payload, {bool forceAccept = false}) {
+    if (!_current) return false;
     if (!forceAccept) {
       final bookingType = payload['bookingType']?.toString().toLowerCase();
       final tripType = payload['tripType']?.toString().toLowerCase();
@@ -99,7 +141,8 @@ class CityRidesService {
     return true;
   }
 
-  void _populateInitialRequests() {
+  @visibleForTesting
+  void populateDemoRequests() {
     final now = DateTime.now();
     incomingRequests.value = [
       CityRideRequest(
@@ -260,6 +303,7 @@ class CityRidesService {
   }
 
   Future<void> ignoreRequest(String id) async {
+    if (!_current) return;
     final list = List<CityRideRequest>.from(incomingRequests.value);
     final request = list.where((ride) => ride.id == id).firstOrNull;
     list.removeWhere((req) => req.id == id);
@@ -278,6 +322,7 @@ class CityRidesService {
   }
 
   Future<bool> acceptRequest(CityRideRequest request) async {
+    if (!_current) return false;
     try {
       if (!request.isDemo) {
         final response = await ApiService.post(
@@ -408,7 +453,6 @@ class CityRidesService {
     final history = List<CityRideRequest>.from(completedRides.value);
     history.insert(0, completed);
     completedRides.value = history;
-    await _saveCompletedRides();
 
     activeRide.value = completed;
     return completed;
@@ -428,7 +472,6 @@ class CityRidesService {
       ..removeWhere((r) => r.id == completed.id)
       ..insert(0, completed);
     completedRides.value = history;
-    await _saveCompletedRides();
     activeRide.value = completed;
   }
 
@@ -490,7 +533,6 @@ class CityRidesService {
     final history = List<CityRideRequest>.from(completedRides.value);
     history.insert(0, cancelled);
     completedRides.value = history;
-    await _saveCompletedRides();
 
     activeRide.value = cancelled;
   }
@@ -501,10 +543,11 @@ class CityRidesService {
 
   Future<void> refreshIncomingRequests() async {
     try {
+      if (!_current) return;
       final token = await AuthService.getToken();
+      if (!_current) return;
       if (token == null || token.isEmpty) {
-        // Not authenticated — show demo data so the UI isn't empty
-        _populateInitialRequests();
+        incomingRequests.value = incomingRequests.value.where((ride) => ride.isDemo).toList();
         return;
       }
 
@@ -541,30 +584,33 @@ class CityRidesService {
     final isShortRide = ride['isShortRide'] == true;
     return bookingType == null ||
         bookingType == 'local' ||
+        bookingType == 'city_ride' ||
+        tripType == 'city ride' ||
         tripType == 'local' ||
         tripType == 'city' ||
         isShortRide;
   }
 
-  Future<void> _loadCompletedRides() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final jsonStr = prefs.getString(_completedRidesKey);
-      if (jsonStr != null && jsonStr.isNotEmpty) {
-        final List<dynamic> decoded = jsonDecode(jsonStr);
-        completedRides.value = decoded
-            .map((item) =>
-                CityRideRequest.fromJson(item as Map<String, dynamic>))
-            .toList();
+  void replaceCompletedHistory(List<dynamic> rides) {
+    if (!_current) return;
+    final completed = <String, CityRideRequest>{};
+    for (final data in rides.whereType<Map<String, dynamic>>()) {
+      if (!_isCityRide(data)) continue;
+      final ride = CityRideRequest.fromApiJson(data);
+      if (ride.id.isNotEmpty && ride.status == CityRideStatus.completed) {
+        completed[ride.id] = ride;
       }
-    } catch (e) {
-      debugPrint('Error loading completed city rides: $e');
     }
+    completedRides.value = completed.values.toList()
+      ..sort((a, b) => (b.completedAt ?? b.createdAt)
+          .compareTo(a.completedAt ?? a.createdAt));
   }
 
   Future<void> _loadLiveCompletedRides() async {
     try {
+      if (!_current) return;
       final token = await AuthService.getToken();
+      if (!_current) return;
       if (token == null || token.isEmpty) return;
 
       final response = await ApiService.get('/driver/bookings/rides/history');
@@ -575,33 +621,10 @@ class CityRidesService {
       final rawRides = data is Map<String, dynamic> ? data['rides'] : null;
       if (rawRides is! List) return;
 
-      final merged = <String, CityRideRequest>{
-        for (final ride in completedRides.value) ride.id: ride,
-      };
-      for (final rawRide in rawRides.whereType<Map<String, dynamic>>()) {
-        if (!_isCityRide(rawRide)) continue;
-        final ride = CityRideRequest.fromApiJson(rawRide);
-        if (ride.id.isNotEmpty && ride.status == CityRideStatus.completed) {
-          merged[ride.id] = ride;
-        }
-      }
-
-      final rides = merged.values.toList()
-        ..sort((a, b) => (b.completedAt ?? b.createdAt)
-            .compareTo(a.completedAt ?? a.createdAt));
-      completedRides.value = rides;
+      replaceCompletedHistory(rawRides);
     } catch (e) {
       debugPrint('Could not load live city ride history: $e');
     }
   }
 
-  Future<void> _saveCompletedRides() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final list = completedRides.value.map((r) => r.toJson()).toList();
-      await prefs.setString(_completedRidesKey, jsonEncode(list));
-    } catch (e) {
-      debugPrint('Error saving completed city rides: $e');
-    }
-  }
 }

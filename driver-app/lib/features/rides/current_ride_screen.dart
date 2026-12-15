@@ -91,7 +91,7 @@ class _CurrentRideScreenState extends State<CurrentRideScreen> {
     _cancelSub = SocketService.onRideCancelled.listen((data) {
       if (!mounted || _isCancelled) return;
       final incId = (data['bookingId'] ?? data['_id'])?.toString();
-      if (_ride != null && (incId == null || incId == _ride!.id || incId == _ride!.customerId)) {
+      if (_ride != null && incId == _ride!.id) {
         _handleCustomerCancelled(data['reason']?.toString() ?? 'The passenger has cancelled the ride.');
       }
     });

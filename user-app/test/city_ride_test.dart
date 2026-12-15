@@ -1,3 +1,10 @@
+import 'dart:convert';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:project/screens/booking/location_search_sheet.dart';
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
@@ -24,6 +31,11 @@ void main() {
     final options = CityRideService.fallbackVehicleOptions(0.1);
 
     expect(options.map((option) => option.fare).toList(), [35, 60, 80, 110]);
+  });
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
   });
 
   setUpAll(() async {
@@ -60,14 +72,16 @@ void main() {
 
   Future<void> tap(WidgetTester tester, String label) async {
     await tester.pump();
-    if (find.text(label).evaluate().isEmpty) {
-      await tester.scrollUntilVisible(find.text(label), 180,
-          scrollable: find.byType(Scrollable).first);
-    }
+    expect(find.text(label), findsWidgets,
+        reason: tester
+            .widgetList<Text>(find.byType(Text))
+            .map((t) => t.data)
+            .join(' | '));
     final target = find.text(label).last;
     await tester.ensureVisible(target);
     await tester.tap(target);
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
   }
 
   Future<void> screenshot(WidgetTester tester, String name) async {
@@ -95,95 +109,169 @@ void main() {
                     padding: EdgeInsets.all(24), child: CityRideEntry())))));
     await tester.tap(find.text('Book a city ride'));
     await tester.pumpAndSettle();
-    expect(find.text('Your city. Your way.'), findsOneWidget);
+    expect(find.byType(CityRideScreen), findsOneWidget);
+    expect(find.text('Short Distance City Ride'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Complete local ride flow, payment preference and cancellation',
-      (tester) async {
-    await open(tester);
-    await tap(tester, 'Choose a car');
-    expect(find.text('Your city. Your way.'), findsOneWidget);
-    await screenshot(tester, 'city-locations');
-    await tap(tester, 'Sabarmati Riverfront');
-    await tap(tester, 'Choose a car');
-    await screenshot(tester, 'city-cars');
-    await tap(tester, 'City Sedan');
-    await tap(tester, 'Review ride');
-    expect(find.text('₹169'), findsWidgets);
-    await tap(tester, 'Cash');
-    await tap(tester, 'UPI');
-    expect(find.text('City Sedan · UPI'), findsOneWidget);
-    await screenshot(tester, 'city-review');
-    await tap(tester, 'Try booking preview');
-    await tester.pump(const Duration(seconds: 3));
+  Future<void> chooseDrop(
+      WidgetTester tester, String address, LatLng point) async {
+    if (find.text('Pickup shop').evaluate().isEmpty) {
+      await tap(tester, 'PICKUP POINT');
+      Navigator.of(tester.element(find.byType(LocationSearchSheet))).pop(
+          const LocationSearchResult(
+              address: 'Pickup shop', latLng: LatLng(23.0225, 72.5714)));
+      await tester.pumpAndSettle();
+    }
+    await tap(tester, 'Where are you going nearby?');
+    final sheet = find.byType(LocationSearchSheet);
+    expect(sheet, findsOneWidget);
+    await tester.enterText(find.byType(TextField), address);
+    Navigator.of(tester.element(sheet))
+        .pop(LocationSearchResult(address: address, latLng: point));
     await tester.pumpAndSettle();
-    expect(find.text('Aarav Patel'), findsOneWidget);
-    await screenshot(tester, 'city-driver');
-    await tap(tester, 'End ride preview');
-    await tap(tester, 'Keep exploring');
-    expect(find.text('Aarav Patel'), findsOneWidget);
-    await tap(tester, 'End ride preview');
-    await tap(tester, 'End preview');
-    expect(find.text('A car for your everyday.'), findsOneWidget);
-    expect(find.text('City Sedan · UPI'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
+  }
 
-  testWidgets(
-      'Address editing rejects identical endpoints and supports custom input',
+  const mall = LatLng(23.03, 72.55);
+  Map<String, dynamic>? current;
+  Map<String, dynamic>? booking;
+  String? cancellation;
+  void rideTest(String title, WidgetTesterCallback body) {
+    testWidgets(title, (tester) async {
+      current = null;
+      booking = null;
+      cancellation = null;
+      await http.runWithClient(
+          () => body(tester),
+          () => MockClient((request) async {
+                final path = request.url.path.replaceFirst('/api/v1', '');
+                final data = <String, dynamic>{};
+                switch (path) {
+                  case '/city-rides/current':
+                    data['ride'] = current;
+                  case '/city-rides/nearby-drivers':
+                    data['drivers'] = [];
+                  case '/maps/route':
+                    break;
+                  case '/city-rides/estimate':
+                    data['route'] = {
+                      'distanceValueKm': 4,
+                      'durationValueSec': 480
+                    };
+                    data['vehicles'] = [
+                      {
+                        'id': 'Auto',
+                        'name': 'Auto',
+                        'category': 'Auto',
+                        'fare': 65
+                      },
+                      {
+                        'id': 'Sedan',
+                        'name': 'Sedan',
+                        'category': 'Car',
+                        'fare': 110
+                      },
+                      {
+                        'id': 'SUV',
+                        'name': 'SUV',
+                        'category': 'Car',
+                        'fare': 146
+                      },
+                    ];
+                  case '/city-rides/book':
+                    booking = jsonDecode(request.body);
+                    data['booking'] = {'bookingId': 'CR-1', '_id': 'ride-1'};
+                  case '/customer/bookings/ride-1/cancel':
+                    cancellation = jsonDecode(request.body)['reason'];
+                  case '/rides/ride-1':
+                    data['booking'] = current;
+                  default:
+                    return http.Response('{}', 404);
+                }
+                return http.Response(
+                    jsonEncode({'success': true, 'data': data}), 200);
+              }));
+    });
+  }
+
+  rideTest('Book a sedan online, keep the request, then cancel with a reason',
       (tester) async {
     await open(tester);
-    await tap(tester, 'Where are you going?');
-    await tester.enterText(find.byType(TextField), 'Navrangpura, Ahmedabad');
-    await tap(tester, 'Use this destination');
+    await chooseDrop(tester, 'City Mall', mall);
+    await tap(tester, 'Cars');
+    await tap(tester, 'Sedan');
+    expect(find.text('Online / Razorpay'), findsOneWidget);
+    expect(find.text('Cash · Coming soon'), findsOneWidget);
+    await tap(tester, 'Book Sedan · ₹110 (₹0 Advance)');
+    expect(booking, containsPair('vehicleType', 'Sedan'));
+    expect(booking, containsPair('estimatedDuration', 8));
+    expect(booking, containsPair('estimatedDistance', 4));
+    expect(booking, containsPair('paymentMethod', 'Online'));
+    await tap(tester, 'Cancel Ride Request');
+    await tap(tester, 'Keep Ride');
+    expect(cancellation, isNull);
+    await tap(tester, 'Cancel Ride Request');
+    await tap(tester, 'My plans have changed.');
+    await tap(tester, 'Confirm Cancel');
+    expect(cancellation, 'My plans have changed.');
+    expect(find.text('Short Distance City Ride'), findsOneWidget);
+  });
+
+  rideTest(
+      'Address editing rejects identical endpoints and preserves a custom drop',
+      (tester) async {
+    await open(tester);
+    await chooseDrop(tester, 'Pickup', const LatLng(23.0225, 72.5714));
     expect(find.text('Choose a different pickup and destination.'),
         findsOneWidget);
-    await tap(tester, 'Where are you going?');
-    await tester.enterText(find.byType(TextField), 'My local cafe');
-    await tap(tester, 'Use this destination');
-    expect(find.text('My local cafe'), findsOneWidget);
-    await tap(tester, 'Choose a car');
-    await tester.tap(find.byTooltip('Back'));
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await chooseDrop(tester, 'My local cafe', mall);
+    expect(find.text('Choose Auto or Car'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.arrow_back_rounded));
     await tester.pumpAndSettle();
     expect(find.text('My local cafe'), findsOneWidget);
-    expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Compact dark layout supports larger text', (tester) async {
-    await open(tester, dark: true, width: 320, scale: 1.3);
-    await tap(tester, 'CG Square Mall');
-    await tap(tester, 'Choose a car');
-    await tap(tester, 'City XL');
-    await tap(tester, 'Review ride');
-    await screenshot(tester, 'city-dark-compact');
-    expect(find.text('City XL · Cash'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('Rider UI covers arrival, active trip, receipt and rating',
+  rideTest('Compact dark layout supports larger text during vehicle selection',
       (tester) async {
+    await open(tester, dark: true, width: 320, scale: 1.3);
+    await chooseDrop(tester, 'City Mall', mall);
+    await tap(tester, 'Cars');
+    await tap(tester, 'SUV');
+    expect(find.text('Book SUV · ₹146 (₹0 Advance)'), findsOneWidget);
+    await screenshot(tester, 'city-dark-compact');
+    expect(tester.takeException(), isNull);
+  });
+
+  rideTest('Rider UI follows arrival, active trip, receipt and rating',
+      (tester) async {
+    current = {
+      '_id': 'ride-1',
+      'bookingId': 'CR-1',
+      'rideStatus': 'Driver Arrived',
+      'finalFare': 110,
+      'driver': {'fullName': 'Test Driver'},
+      'rideOtp': '4821'
+    };
     await open(tester);
-    await tap(tester, 'Ahmedabad One Mall');
-    await tap(tester, 'Choose a car');
-    await tap(tester, 'Review ride');
-    await tap(tester, 'Try booking preview');
-    await tester.pump(const Duration(seconds: 3));
-    await tester.pumpAndSettle();
-
-    await tap(tester, 'Preview driver arrival');
-    expect(find.text('Your driver has arrived.'), findsOneWidget);
-    expect(find.text('DRIVER AT PICKUP'), findsOneWidget);
-
-    await tap(tester, 'Start ride preview');
-    expect(find.text('TRIP IN PROGRESS · 8 MIN LEFT'), findsOneWidget);
-
-    await tap(tester, 'Complete ride preview');
-    expect(find.text('Ride complete'), findsOneWidget);
-    expect(find.text('How was your city ride?'), findsOneWidget);
-    await tester.tap(find.byTooltip('5 stars'));
+    expect(find.text('Driver has arrived! Share OTP to start ride.'),
+        findsOneWidget);
+    current!['rideStatus'] = 'Trip Started';
+    await tester.pump(const Duration(minutes: 1));
     await tester.pump();
-    expect(find.byIcon(Icons.star_rounded), findsNWidgets(5));
+    expect(find.text('Trip in Progress'), findsOneWidget);
+    current!['rideStatus'] = 'Trip Completed';
+    current!['paymentStatus'] = 'Paid';
+    await tester.pump(const Duration(minutes: 1));
+    await tester.pump();
+    expect(find.text('City Ride Completed!'), findsOneWidget);
+    expect(find.textContaining('Paid ₹110'), findsOneWidget);
+    await tester.ensureVisible(find.byTooltip('3 stars'));
+    await tester.tap(find.byTooltip('3 stars'));
+    await tester.pump();
+    expect(find.byIcon(Icons.star_rounded), findsNWidgets(3));
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
 }

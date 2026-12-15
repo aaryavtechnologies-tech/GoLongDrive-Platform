@@ -54,8 +54,10 @@ class _ConfirmRideScreenState extends State<ConfirmRideScreen> {
       final String dateString = '${_journeyDate.year}-${_journeyDate.month.toString().padLeft(2, '0')}-${_journeyDate.day.toString().padLeft(2, '0')}';
       final String timeString = '${_pickupTime.hour}:${_pickupTime.minute}';
 
-      final rawDist = car['distanceValueKm'] ?? 
-                      (widget.bookingArgs['distance'] is Map ? widget.bookingArgs['distance']['distanceValueKm'] : null) ??
+      final route = widget.bookingArgs['distance'];
+      final seconds = route is Map ? route['durationValueSec'] : null;
+      final rawDist = car['distanceValueKm'] ??
+                      (route is Map ? route['distanceValueKm'] : null) ??
                       car['distance'];
       final double distance = rawDist is num 
           ? rawDist.toDouble() 
@@ -81,6 +83,9 @@ class _ConfirmRideScreenState extends State<ConfirmRideScreen> {
         if (toLatLng != null) 'destinationLat': toLatLng.latitude,
         if (toLatLng != null) 'destinationLng': toLatLng.longitude,
         'distance': distance,
+        'estimatedDistance': distance,
+        if (seconds is num && seconds > 0)
+          'estimatedDuration': (seconds / 60).ceil(),
         'tripType': 'One Way',
         'pickupDate': dateString,
         'pickupTime': timeString,

@@ -3,6 +3,9 @@
 
 const { Server } = require('socket.io');
 const logger = require('../utils/logger');
+const { verifyAccessToken } = require('../services/auth.service');
+const { ROLES } = require('../utils/constants');
+const Booking = require('../models/Booking.model');
 
 
 let io = null;
@@ -28,37 +31,56 @@ const initSocket = (httpServer) => {
     pingInterval: 25000,
   });
 
+  io.use((socket, next) => {
+    const header = socket.handshake.headers.authorization || '';
+    try {
+      const { id, role } = verifyAccessToken(header.replace(/^Bearer /i, ''));
+      if (!id || !Object.values(ROLES).includes(role)) return next(new Error('Invalid account'));
+      socket.data.account = { id: String(id), role };
+      next();
+    } catch {
+      next(new Error('Authentication required'));
+    }
+  });
+
   io.on('connection', (socket) => {
+    const { id, role } = socket.data.account;
+    if (role === ROLES.ADMIN) socket.join('admin:bookings');
     logger.info(`🔌  Socket connected: ${socket.id}`);
 
     // ── Driver registers ─────────────────────────────────────────────────────
-    socket.on('driver:join', ({ driverId }) => {
-      if (driverId) {
+    socket.on('driver:join', ({ driverId } = {}) => {
+      if (role === ROLES.DRIVER && driverId === id) {
         driverSockets.set(driverId.toString(), socket.id);
         logger.info(`✅  Driver ${driverId} joined — socket: ${socket.id} | Total drivers online: ${driverSockets.size}`);
       }
     });
 
     // ── Customer registers ───────────────────────────────────────────────────
-    socket.on('customer:join', ({ customerId }) => {
-      if (customerId) {
+    socket.on('customer:join', ({ customerId } = {}) => {
+      if (role === ROLES.CUSTOMER && customerId === id) {
         customerSockets.set(customerId.toString(), socket.id);
         logger.info(`✅  Customer ${customerId} joined — socket: ${socket.id}`);
       }
     });
 
     // ── Ride Room Join ───────────────────────────────────────────────────────
-    socket.on('ride:join', ({ bookingId }) => {
-      if (bookingId) {
-        socket.join(`ride:${bookingId}`);
-        logger.info(`🚗  Socket ${socket.id} joined ride:${bookingId}`);
+    socket.on('ride:join', async ({ bookingId } = {}) => {
+      if (typeof bookingId !== 'string' || !bookingId || role === ROLES.ADMIN) return;
+      const key = /^[a-f0-9]{24}$/i.test(bookingId) ? '_id' : 'bookingId';
+      const owner = role === ROLES.DRIVER ? 'driver' : 'customer';
+      try {
+        const ride = await Booking.exists({ [key]: bookingId, [owner]: id });
+        if (ride && socket.connected) socket.join(`ride:${bookingId}`);
+      } catch (error) {
+        logger.warn('Could not verify ride membership');
       }
     });
 
     // ── Driver idle/online GPS location update ───────────────────────────────
     socket.on('driver:update_location', async (data) => {
       const { driverId, latitude, longitude, heading } = data || {};
-      if (!driverId || latitude == null || longitude == null) return;
+      if (role !== ROLES.DRIVER || driverId !== id || latitude == null || longitude == null) return;
       try {
         const Driver = require('../models/Driver.model');
         await Driver.findByIdAndUpdate(driverId, {
@@ -75,8 +97,16 @@ const initSocket = (httpServer) => {
     });
 
     // ── Real-time Driver GPS Broadcast ───────────────────────────────────────
-    socket.on('driver:location_update', (data) => {
-      const { bookingId, customerId, driverId, latitude, longitude, heading, speed } = data || {};
+    socket.on('driver:location_update', async (data) => {
+      if (role !== ROLES.DRIVER) return;
+      const { bookingId, latitude, longitude, heading, speed } = data || {};
+      if (typeof bookingId !== 'string' || !bookingId) return;
+      const key = /^[a-f0-9]{24}$/i.test(bookingId) ? '_id' : 'bookingId';
+      const driverId = id;
+      const ride = await Booking.findOne({ [key]: bookingId, driver: driverId })
+        .select('customer').lean().catch(() => null);
+      if (!ride) return;
+      const customerId = ride.customer;
       const payload = {
         bookingId,
         driverId,

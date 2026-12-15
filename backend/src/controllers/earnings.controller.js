@@ -42,134 +42,71 @@ const getDriverEarningsDashboard = asyncHandler(async (req, res) => {
   const driverId = req.user._id;
   const driver = await Driver.findById(driverId).select('walletBalance bankDetails fullName phoneNumber');
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-
-  const startOfWeek = new Date(today);
-  startOfWeek.setDate(today.getDate() - today.getDay());
-  startOfWeek.setHours(0, 0, 0, 0);
-
-  const startOfMonth = new Date(today.getFullYear(), today.getMonth(), 1);
-
-  // Completed bookings by this driver
-  const completedRidesQuery = {
-    driver: driverId,
-    rideStatus: RIDE_STATUS.TRIP_COMPLETED,
-  };
-
-  const [
-    lifetimeEarningsAgg,
-    todayEarningsAgg,
-    weeklyEarningsAgg,
-    monthlyEarningsAgg,
-    todayBookings,
-    lifetimeBookings,
-    recentEarnings,
-    pendingPayoutsAgg,
-  ] = await Promise.all([
-    // Total net earnings
+  // Use Indian calendar days even on a UTC server. Group older records into
+  // one bucket so long histories never load every booking into Node.
+  const dayMs = 86400000;
+  const offset = 330 * 60000;
+  const local = new Date(Date.now() + offset);
+  local.setUTCHours(0, 0, 0, 0);
+  const today = new Date(local.getTime() - offset);
+  const startOfWeek = new Date(today.getTime() - local.getUTCDay() * dayMs);
+  const startOfMonth = new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), 1) - offset);
+  const graphStart = new Date(today.getTime() - 6 * dayMs);
+  const dayBucket = date => ({ $cond: [
+    { $gte: [date, graphStart] },
+    { $dateToString: { date, format: '%Y-%m-%d', timezone: '+05:30' } },
+    null,
+  ] });
+  const netSince = start => ({ $sum: { $cond: [
+    { $gte: ['$createdAt', start] }, '$driverEarnings', 0,
+  ] } });
+  const [earnings, bookings, recentEarnings, pendingPayoutsAgg] = await Promise.all([
     DriverEarning.aggregate([
       { $match: { driver: driverId } },
-      { $group: { _id: null, totalEarned: { $sum: '$fare' }, netEarnings: { $sum: '$driverEarnings' }, totalCommission: { $sum: '$platformFee' } } }
+      { $group: {
+        _id: dayBucket('$createdAt'),
+        gross: { $sum: '$fare' },
+        net: { $sum: '$driverEarnings' },
+        commission: { $sum: '$platformFee' },
+        week: netSince(startOfWeek),
+        month: netSince(startOfMonth),
+      } },
     ]),
-    // Today's earnings
-    DriverEarning.aggregate([
-      { $match: { driver: driverId, createdAt: { $gte: today } } },
-      { $group: { _id: null, netEarnings: { $sum: '$driverEarnings' }, grossFare: { $sum: '$fare' } } }
+    Booking.aggregate([
+      { $match: { driver: driverId, rideStatus: RIDE_STATUS.TRIP_COMPLETED } },
+      { $project: {
+        completed: { $ifNull: ['$completedAt', { $ifNull: ['$rideCompletedAt', '$updatedAt'] }] },
+        km: { $cond: [{ $gt: ['$actualDistance', 0] }, '$actualDistance', '$estimatedDistance'] },
+      } },
+      { $group: { _id: dayBucket('$completed'), km: { $sum: '$km' }, count: { $sum: 1 } } },
     ]),
-    // Weekly earnings
-    DriverEarning.aggregate([
-      { $match: { driver: driverId, createdAt: { $gte: startOfWeek } } },
-      { $group: { _id: null, netEarnings: { $sum: '$driverEarnings' } } }
-    ]),
-    // Monthly earnings
-    DriverEarning.aggregate([
-      { $match: { driver: driverId, createdAt: { $gte: startOfMonth } } },
-      { $group: { _id: null, netEarnings: { $sum: '$driverEarnings' } } }
-    ]),
-    // Today's completed bookings
-    Booking.find({ ...completedRidesQuery, $or: [
-      { completedAt: { $gte: today } },
-      { rideCompletedAt: { $gte: today } },
-      { updatedAt: { $gte: today } }
-    ] }),
-    // Lifetime completed bookings
-    Booking.find(completedRidesQuery).select('bookingId actualDistance estimatedDistance completedAt rideCompletedAt createdAt updatedAt pickupDate finalFare estimatedFare paymentMethod'),
-    // Recent transactions
     DriverEarning.find({ driver: driverId })
       .sort({ createdAt: -1 })
       .limit(20)
-      .populate('booking', 'bookingId pickupDate pickupAddress dropAddress finalFare estimatedFare paymentMethod actualDistance estimatedDistance rideStatus'),
-    // Pending payouts
+      .populate('booking', 'bookingId pickupAddress dropAddress paymentMethod')
+      .lean(),
     Payout.aggregate([
       { $match: { driver: driverId, status: { $in: ['Pending', 'Processing'] } } },
       { $group: { _id: null, sum: { $sum: '$amount' } } }
     ])
   ]);
 
-  const getRideDistanceKm = (b) => {
-    if (typeof b.actualDistance === 'number' && b.actualDistance > 0) return b.actualDistance;
-    if (typeof b.estimatedDistance === 'number' && b.estimatedDistance > 0) {
-      return b.estimatedDistance > 500 ? b.estimatedDistance / 1000 : b.estimatedDistance;
-    }
-    return 0;
-  };
-
-  const getBookingCompletedDate = (b) => {
-    const raw = b.completedAt || b.rideCompletedAt || b.updatedAt || b.createdAt;
-    return raw ? new Date(raw) : null;
-  };
-
-  // Today calculations
-  const todayEarningsVal = todayEarningsAgg[0]?.netEarnings || 0;
-  const todayGrossVal = todayEarningsAgg[0]?.grossFare || 0;
-  const todayRidesCount = todayBookings.length;
-  let todayDistanceKm = 0;
-  todayBookings.forEach((b) => {
-    todayDistanceKm += getRideDistanceKm(b);
+  const sum = (rows, field) => rows.reduce((total, row) => total + row[field], 0);
+  const distanceGraph = Array.from({ length: 7 }, (_, index) => {
+    const day = new Date(local.getTime() - (6 - index) * dayMs);
+    const date = day.toISOString().slice(0, 10);
+    const rides = bookings.find(row => row._id === date);
+    const income = earnings.find(row => row._id === date);
+    return {
+      day: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][day.getUTCDay()],
+      date,
+      distanceKm: Math.round((rides?.km || 0) * 10) / 10,
+      earnings: Math.round(income?.net || 0),
+      ridesCount: rides?.count || 0,
+    };
   });
-
-  // Lifetime calculations
-  const lifetimeTotal = lifetimeEarningsAgg[0]?.totalEarned || 0;
-  const lifetimeNet = lifetimeEarningsAgg[0]?.netEarnings || 0;
-  const lifetimeCommission = lifetimeEarningsAgg[0]?.totalCommission || 0;
-  const lifetimeRidesCount = lifetimeBookings.length;
-  let lifetimeDistanceKm = 0;
-  lifetimeBookings.forEach((b) => {
-    lifetimeDistanceKm += getRideDistanceKm(b);
-  });
-
-  // Last 7 days distance and earnings graph data
-  const daysOfWeek = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-  const distanceGraph = [];
-  for (let i = 6; i >= 0; i--) {
-    const d = new Date(today);
-    d.setDate(today.getDate() - i);
-    d.setHours(0, 0, 0, 0);
-    const nextD = new Date(d);
-    nextD.setDate(d.getDate() + 1);
-
-    const dayRides = lifetimeBookings.filter((b) => {
-      const cDate = getBookingCompletedDate(b);
-      return cDate && cDate >= d && cDate < nextD;
-    });
-
-    let dayDist = 0;
-    let dayEarn = 0;
-    dayRides.forEach((r) => {
-      dayDist += getRideDistanceKm(r);
-      dayEarn += (r.finalFare || r.estimatedFare || 0) * 0.9; // Net estimate
-    });
-
-    distanceGraph.push({
-      day: daysOfWeek[d.getDay()],
-      date: d.toISOString().split('T')[0],
-      distanceKm: Math.round(dayDist * 10) / 10,
-      earnings: Math.round(dayEarn),
-      ridesCount: dayRides.length,
-    });
-  }
-
+  const current = distanceGraph[6];
+  const todayGrossVal = earnings.find(row => row._id === current.date)?.gross || 0;
   return sendSuccess(res, 200, 'Driver Earnings Dashboard', {
     wallet: {
       balance: driver?.walletBalance || 0,
@@ -177,21 +114,21 @@ const getDriverEarningsDashboard = asyncHandler(async (req, res) => {
       bankDetails: driver?.bankDetails || {},
     },
     today: {
-      earnings: Math.round(todayEarningsVal),
+      earnings: current.earnings,
       grossFare: Math.round(todayGrossVal),
-      ridesCount: todayRidesCount,
-      distanceKm: Math.round(todayDistanceKm * 10) / 10,
-      hoursOnline: Math.min(12, Math.round((todayRidesCount * 0.8 + 1) * 10) / 10), // reasonable estimate
+      ridesCount: current.ridesCount,
+      distanceKm: current.distanceKm,
+      hoursOnline: null, // No session duration is recorded.
     },
     lifetime: {
-      totalEarnings: Math.round(lifetimeTotal),
-      netEarnings: Math.round(lifetimeNet),
-      commissionPaid: Math.round(lifetimeCommission),
-      ridesCount: lifetimeRidesCount,
-      distanceKm: Math.round(lifetimeDistanceKm * 10) / 10,
+      totalEarnings: Math.round(sum(earnings, 'gross')),
+      netEarnings: Math.round(sum(earnings, 'net')),
+      commissionPaid: Math.round(sum(earnings, 'commission')),
+      ridesCount: sum(bookings, 'count'),
+      distanceKm: Math.round(sum(bookings, 'km') * 10) / 10,
     },
-    thisWeek: Math.round(weeklyEarningsAgg[0]?.netEarnings || 0),
-    thisMonth: Math.round(monthlyEarningsAgg[0]?.netEarnings || 0),
+    thisWeek: Math.round(sum(earnings, 'week')),
+    thisMonth: Math.round(sum(earnings, 'month')),
     distanceGraph,
     recentTransactions: recentEarnings.map((t) => ({
       id: t._id,

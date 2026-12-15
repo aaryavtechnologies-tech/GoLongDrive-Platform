@@ -1,4 +1,4 @@
-import 'dart:convert';
+import '../../core/data/driver_response.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import '../../app/theme.dart';
@@ -30,7 +30,7 @@ class _EarningsScreenState extends State<EarningsScreen> {
   double _todayEarnings = 0;
   double _todayDistance = 0;
   int _todayRides = 0;
-  double _todayHours = 0;
+  double? _todayHours;
 
   // Lifetime stats
   double _lifetimeTotal = 0;
@@ -72,7 +72,8 @@ class _EarningsScreenState extends State<EarningsScreen> {
     try {
       final res = await ApiService.get('/earnings/driver/dashboard');
       if (res.statusCode == 200) {
-        final d = jsonDecode(res.body)['data'];
+        if (!mounted) return;
+        final d = parseEarnings(res.body);
 
         final wallet = d['wallet'] ?? {};
         final today = d['today'] ?? {};
@@ -85,7 +86,7 @@ class _EarningsScreenState extends State<EarningsScreen> {
           _todayEarnings = (today['earnings'] ?? 0).toDouble();
           _todayDistance = (today['distanceKm'] ?? 0).toDouble();
           _todayRides = (today['ridesCount'] ?? 0).toInt();
-          _todayHours = (today['hoursOnline'] ?? 0).toDouble();
+          _todayHours = today['hoursOnline']?.toDouble();
 
           _lifetimeTotal = (lifetime['totalEarnings'] ?? 0).toDouble();
           _lifetimeNet = (lifetime['netEarnings'] ?? 0).toDouble();
@@ -100,11 +101,13 @@ class _EarningsScreenState extends State<EarningsScreen> {
           _transactions = d['recentTransactions'] ?? [];
         });
       } else {
-        throw Exception('Failed to load earnings dashboard');
+        if (mounted) setState(() => _errorMsg = driverFailure(res.statusCode, res.body, action: 'load earnings'));
       }
-    } catch (e) {
+    } on FormatException {
+      if (mounted) setState(() => _errorMsg = 'Incomplete earnings data. Please retry or contact support.');
+    } on Exception {
       if (mounted) {
-        setState(() => _errorMsg = 'Failed to load earnings. Pull down to retry.');
+        setState(() => _errorMsg = 'Could not reach earnings. Check your connection and retry.');
       }
     } finally {
       if (mounted) {
@@ -117,7 +120,9 @@ class _EarningsScreenState extends State<EarningsScreen> {
   }
 
   Future<void> _onRefresh() async {
-    _refreshing = true;
+    if (!mounted || _refreshing || _loading) return;
+    // A failed first load has no balance to display while retrying.
+    _refreshing = _errorMsg.isEmpty;
     await _fetchData();
   }
 
@@ -359,7 +364,7 @@ class _EarningsScreenState extends State<EarningsScreen> {
           children: [
             Expanded(child: _metricCard('Rides Completed', '$_todayRides trips', Icons.directions_car, AppColors.success)),
             const SizedBox(width: 12),
-            Expanded(child: _metricCard('Time Online', '${_todayHours.toStringAsFixed(1)} hrs', Icons.access_time, Colors.purpleAccent)),
+            Expanded(child: _metricCard('Time Online', _todayHours == null ? 'N/A' : '${_todayHours!.toStringAsFixed(1)} hrs', Icons.access_time, Colors.purpleAccent)),
           ],
         ),
         const SizedBox(height: 24),

@@ -112,13 +112,9 @@ class _LoginScreenState extends State<LoginScreen> {
         final userId = (driverData?['_id'] ?? driverData?['id'] ?? '')?.toString() ?? '';
 
         if (token != null && token.toString().isNotEmpty) {
-          await AuthService.saveToken(token.toString());
-          await AuthService.saveRefreshTokenFromCookie(
-            response.headers['set-cookie'],
+          await AuthService.signIn(
+            userId, token.toString(), response.headers['set-cookie'],
           );
-          if (userId.isNotEmpty) {
-            await AuthService.saveUserId(userId);
-          }
           await AuthService.markOnboardingSeen();
           await _persistLoginChoice();
           if (mounted) context.go('/tabs');

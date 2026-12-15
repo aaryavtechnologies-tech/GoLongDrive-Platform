@@ -41,6 +41,7 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
     _service.forceRefresh();
     _service.activeRide.addListener(_onActiveRideChanged);
     SocketService.init().then((_) {
+      if (!mounted) return;
       _cityRideSocketSub = SocketService.onCityRideRequest.listen((booking) {
         if (!mounted) return;
         _service.ingestSocketRequest(booking, forceAccept: true);
@@ -51,7 +52,7 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
         final active = _service.activeRide.value;
         if (!mounted || active == null) return;
         final incId = (data['bookingId'] ?? data['_id'])?.toString();
-        if (incId == null || incId == active.id || incId == active.bookingId) {
+        if (incId == active.id || incId == active.bookingId) {
           _service.simulateRiderCancel(
             reason: data['reason']?.toString() ?? 'Passenger cancelled the ride.',
             fee: 0,
@@ -63,7 +64,7 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
         final active = _service.activeRide.value;
         if (!mounted || active == null) return;
         final incId = (data['bookingId'] ?? data['_id'])?.toString();
-        if (incId == null || incId == active.id || incId == active.bookingId) {
+        if (incId == active.id || incId == active.bookingId) {
           _service.markPaymentReceivedFromSocket();
         }
       });
@@ -72,7 +73,7 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
         final active = _service.activeRide.value;
         if (!mounted || active == null) return;
         final incId = (data['bookingId'] ?? data['_id'])?.toString();
-        if (incId == null || incId == active.id || incId == active.bookingId) {
+        if (incId == active.id || incId == active.bookingId) {
           _service.markCompletedFromSocket(
             paymentMethod: data['paymentMethod']?.toString(),
           );
@@ -83,7 +84,7 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
         final active = _service.activeRide.value;
         if (!mounted || active == null) return;
         final incId = (data['bookingId'] ?? data['_id'])?.toString();
-        if (incId == null || incId == active.id || incId == active.bookingId) {
+        if (incId == active.id || incId == active.bookingId) {
           final paymentMethod =
               data['paymentMethod']?.toString() ?? 'Online';
           _service.updatePaymentModeFromSocket(
@@ -981,7 +982,7 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
               if (await canLaunchUrl(uri)) {
                 await launchUrl(uri);
               } else {
-                if (context.mounted) {
+                if (mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(content: Text('Could not launch phone app for ${ride.riderPhone}')),
                   );
@@ -1792,18 +1793,24 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
                   style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
                 ),
                 const SizedBox(height: 10),
-                for (final r in reasons)
-                  RadioListTile<String>(
-                    value: r,
-                    groupValue: selected,
-                    activeColor: AppColors.gold,
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(r, style: const TextStyle(fontSize: 13)),
-                    onChanged: (v) {
-                      if (v != null) setModalState(() => selected = v);
-                    },
+                RadioGroup<String>(
+                  groupValue: selected,
+                  onChanged: (value) {
+                    if (value != null) setModalState(() => selected = value);
+                  },
+                  child: Column(
+                    children: [
+                      for (final reason in reasons)
+                        RadioListTile<String>(
+                          value: reason,
+                          activeColor: AppColors.gold,
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(reason, style: const TextStyle(fontSize: 13)),
+                        ),
+                    ],
                   ),
+                ),
                 if (selected == 'Other.')
                   TextField(
                     controller: customCtrl,

@@ -135,7 +135,7 @@ const addTimelineEntry = async (bookingId, action, performedBy, remarks = '') =>
 
 /**
  * Emit a booking event via Socket.io to a SPECIFIC socket (targeted).
- * Falls back to broadcast only when no socketId is provided (for legacy callers).
+ * Booking updates go to their participants and authenticated administrators.
  * @param {string} event - Event name
  * @param {Object} data - Payload to send
  * @param {string} [socketId] - Target socket ID (optional — omit to broadcast)
@@ -146,8 +146,10 @@ const emitBookingEvent = (event, data, socketId = null) => {
     if (socketId) {
       io.to(socketId).emit(event, data);
     } else {
-      // Fallback broadcast — only used for system-wide events (admin panel, etc.)
-      io.emit(event, data);
+      let audience = io.to('admin:bookings');
+      if (data.bookingId) audience = audience.to(`ride:${data.bookingId}`);
+      if (data._id) audience = audience.to(`ride:${data._id}`);
+      audience.emit(event, data);
     }
   } catch (error) {
     console.error('Socket.io error:', error.message);
@@ -431,7 +433,7 @@ const randomFallbackAssign = async (bookingId) => {
     const { RIDE_STATUS, AVAILABILITY_STATUS, DRIVER_STATUS, ONLINE_STATUS } = require('../utils/constants');
     const Driver = require('../models/Driver.model');
 
-    const booking = await Booking.findById(bookingId).populate('customer', 'fullName phoneNumber profileImage');
+    let booking = await Booking.findById(bookingId).populate('customer', 'fullName phoneNumber profileImage');
     if (!booking || booking.rideStatus !== RIDE_STATUS.SEARCHING_DRIVER) return;
 
     const startOfDay = new Date(booking.pickupDate);
@@ -452,6 +454,7 @@ const randomFallbackAssign = async (bookingId) => {
 
     const allApprovedDrivers = await Driver.find({
       _id: { $nin: busyDriverIds },
+      availabilityStatus: AVAILABILITY_STATUS.AVAILABLE,
       driverStatus: DRIVER_STATUS.APPROVED,
     });
 
@@ -481,10 +484,13 @@ const randomFallbackAssign = async (bookingId) => {
     const randomIndex = Math.floor(Math.random() * eligibleDrivers.length);
     const selectedDriver = eligibleDrivers[randomIndex];
 
-    booking.driver = selectedDriver._id;
-    booking.rideStatus = RIDE_STATUS.DRIVER_ASSIGNED;
-    booking.assignedAt = new Date();
-    await booking.save();
+    // A driver may have accepted while we were looking for candidates.
+    booking = await Booking.findOneAndUpdate(
+      { _id: bookingId, rideStatus: RIDE_STATUS.SEARCHING_DRIVER },
+      { $set: { driver: selectedDriver._id, rideStatus: RIDE_STATUS.DRIVER_ASSIGNED, assignedAt: new Date() } },
+      { new: true }
+    ).populate('customer', 'fullName phoneNumber profileImage');
+    if (!booking) return;
 
     // If the driver is online, mark as busy
     if (selectedDriver.onlineStatus === ONLINE_STATUS.ONLINE) {

@@ -1,3 +1,4 @@
+import '../../core/data/driver_response.dart';
 import 'dart:async';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
@@ -153,7 +154,7 @@ class _IncomingRequestScreenState extends State<IncomingRequestScreen>
         if (mounted) {
           setState(() {
             _showMissedState = true;
-            _missedReason = 'Ride no longer available';
+            _missedReason = driverFailure(res.statusCode, res.body, action: 'accept ride');
           });
         }
       }
