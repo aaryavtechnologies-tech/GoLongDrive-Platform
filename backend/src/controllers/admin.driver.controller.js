@@ -1,3 +1,4 @@
+const { pushRide } = require('../services/push.service');
 // src/controllers/admin.driver.controller.js
 
 const Driver = require('../models/Driver.model');
@@ -208,6 +209,7 @@ const updateDriverStatus = asyncHandler(async (req, res) => {
 
   await driver.save();
 
+  pushRide('driver', driver._id, driver.driverStatus === DRIVER_STATUS.APPROVED ? 'approved' : 'account');
   return sendSuccess(res, 200, 'Driver status updated successfully', {
     id: driver._id,
     status: driver.driverStatus.charAt(0).toUpperCase() + driver.driverStatus.slice(1)

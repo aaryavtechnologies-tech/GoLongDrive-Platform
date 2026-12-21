@@ -1,3 +1,4 @@
+import 'package:golongdrive_push/golongdrive_push.dart';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -183,6 +184,7 @@ class AuthService {
 
   /// Clears the stored token
   static Future<void> logout() async {
+    RidePush.instance.signOut(await getToken());
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_tokenKey);
     await _secureStorage.delete(key: _tokenKey);

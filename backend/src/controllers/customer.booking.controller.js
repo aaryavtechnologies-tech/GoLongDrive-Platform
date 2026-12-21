@@ -1,3 +1,4 @@
+const { pushRide } = require('../services/push.service');
 // src/controllers/customer.booking.controller.js
 
 const Booking = require('../models/Booking.model');
@@ -314,6 +315,7 @@ const cancelBooking = asyncHandler(async (req, res) => {
     console.error('Socket emit error on customer cancellation:', err.message);
   }
 
+  pushRide('driver', booking.driver || booking.targetDriver, 'cancelled', booking.bookingId);
   emitBookingEvent('booking:cancelled', {
     bookingId: booking.bookingId,
     status: booking.rideStatus,

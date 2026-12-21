@@ -1,3 +1,4 @@
+const { pushRide } = require('../services/push.service');
 // src/controllers/payment.controller.js
 
 const mongoose = require('mongoose');
@@ -140,6 +141,8 @@ const verifyPayment = asyncHandler(async (req, res) => {
         console.error('Socket emission error on payment verify:', sockErr.message);
       }
 
+      pushRide('driver', booking.driver, 'paid', booking.bookingId);
+      pushRide('customer', booking.customer, 'paid', booking.bookingId);
       emitBookingEvent('payment:received', {
         bookingId: booking.bookingId,
         paymentId: payment._id,

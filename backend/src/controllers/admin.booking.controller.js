@@ -1,3 +1,4 @@
+const { pushRide } = require('../services/push.service');
 // src/controllers/admin.booking.controller.js
 
 const Booking = require('../models/Booking.model');
@@ -104,6 +105,8 @@ const cancelBooking = asyncHandler(async (req, res) => {
   await booking.save();
 
   await addTimelineEntry(booking._id, 'Booking Cancelled', 'Admin', reason || 'Cancelled by Admin');
+  pushRide('driver', booking.driver || booking.targetDriver, 'cancelled', booking.bookingId);
+  pushRide('customer', booking.customer, 'cancelled', booking.bookingId);
   emitBookingEvent('booking:cancelled', { bookingId: booking.bookingId, status: booking.rideStatus });
 
   return sendSuccess(res, 200, 'Booking cancelled successfully', { booking });
@@ -136,6 +139,8 @@ const assignDriver = asyncHandler(async (req, res) => {
   await driver.save();
 
   await addTimelineEntry(booking._id, 'Driver Assigned', 'Admin', `Admin manually assigned driver ${driver.fullName}`);
+  pushRide('driver', driverId, 'assigned', booking.bookingId);
+  pushRide('customer', booking.customer, 'assigned', booking.bookingId);
   emitBookingEvent('driver:assigned', { bookingId: booking.bookingId, driverId });
 
   // Initiate timeout for admin manual assignment too (optional, but good for consistency)
@@ -204,6 +209,8 @@ const reassignDriver = asyncHandler(async (req, res) => {
   await newDriver.save();
 
   await addTimelineEntry(booking._id, 'Driver Reassigned', 'Admin', `Admin reassigned to driver ${newDriver.fullName}`);
+  pushRide('driver', driverId, 'assigned', booking.bookingId);
+  pushRide('customer', booking.customer, 'assigned', booking.bookingId);
   emitBookingEvent('driver:assigned', { bookingId: booking.bookingId, driverId });
 
   return sendSuccess(res, 200, 'Driver reassigned successfully', { booking });
@@ -255,6 +262,7 @@ const forceCompleteRide = asyncHandler(async (req, res) => {
   }
 
   await addTimelineEntry(booking._id, 'Trip Completed', 'Admin', 'Admin force-completed the trip');
+  pushRide('customer', booking.customer, 'completed', booking.bookingId);
   emitBookingEvent('ride:completed', { bookingId: booking.bookingId });
 
   return sendSuccess(res, 200, 'Trip force-completed successfully', { booking });

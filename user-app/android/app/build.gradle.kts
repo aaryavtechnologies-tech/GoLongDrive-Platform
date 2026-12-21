@@ -37,7 +37,21 @@ android {
         }
     }
 
+    // FirebaseInitProvider needs native resources before Dart starts on a cold push.
+    buildFeatures { resValues = true }
     defaultConfig {
+        val clientEnv = Properties()
+        val envFile = rootProject.file("../.env")
+        if (envFile.isFile) envFile.inputStream().use(clientEnv::load)
+        val firebase = mapOf(
+            "google_app_id" to "FIREBASE_ANDROID_APP_ID",
+            "google_api_key" to "FIREBASE_ANDROID_API_KEY",
+            "project_id" to "FIREBASE_PROJECT_ID",
+            "gcm_defaultSenderId" to "FIREBASE_MESSAGING_SENDER_ID"
+        ).mapValues { clientEnv.getProperty(it.value, "").trim().trim('"', '\'') }
+        if (firebase.values.all { it.isNotBlank() }) {
+            firebase.forEach { (key, value) -> resValue("string", key, value) }
+        }
         applicationId = "com.golongdrive.userapp"
         minSdk = 24
         targetSdk = 36

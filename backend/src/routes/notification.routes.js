@@ -16,6 +16,10 @@ const { ROLES } = require('../utils/constants');
 
 // All logged-in users
 router.use(authenticate);
+const push = require('../controllers/push.controller');
+const mobile = requireRole(ROLES.CUSTOMER, ROLES.DRIVER);
+router.put('/device', mobile, push.register);
+router.delete('/device', mobile, push.unregister);
 
 /**
  * @swagger

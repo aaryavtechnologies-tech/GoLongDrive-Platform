@@ -1,3 +1,4 @@
+const { pushRide } = require('../services/push.service');
 // src/controllers/rides.controller.js
 const Booking = require('../models/Booking.model');
 const Customer = require('../models/Customer.model');
@@ -454,6 +455,7 @@ const startRide = asyncHandler(async (req, res) => {
   await booking.save();
 
   await addTimelineEntry(booking._id, 'Ride Started', driverId, 'Driver started the ride using passenger PIN verification');
+  pushRide('customer', booking.customer, 'started', booking.bookingId);
   emitBookingEvent('booking:started', { bookingId: booking.bookingId, status: booking.rideStatus });
 
   return sendSuccess(res, 200, 'Ride started successfully', { booking });
@@ -482,6 +484,7 @@ const completeRide = asyncHandler(async (req, res) => {
   await booking.save();
 
   await addTimelineEntry(booking._id, 'Ride Completed', driverId, 'Driver completed the ride');
+  pushRide('customer', booking.customer, 'completed', booking.bookingId);
   emitBookingEvent('booking:completed', { bookingId: booking.bookingId, status: booking.rideStatus });
 
   return sendSuccess(res, 200, 'Ride completed successfully', { booking });

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ValueKey;
 import '../features/profile/driver_photo_screen.dart';
 import 'package:go_router/go_router.dart';
 
@@ -153,7 +154,7 @@ final GoRouter appRouter = GoRouter(
       builder: (context, state) {
         final tabParam = state.uri.queryParameters['tab'];
         final initialTab = int.tryParse(tabParam ?? '') ?? 0;
-        return TabShell(initialTab: initialTab);
+        return TabShell(key: ValueKey(state.uri.queryParameters['push']), initialTab: initialTab);
       },
     ),
 

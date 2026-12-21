@@ -31,6 +31,8 @@ dependencies:
   intl: ^0.20.2
   google_mlkit_face_detection: ^0.14.0
   image: ^4.13.1
+  golongdrive_push:
+    path: ../packages/golongdrive_push
 dev_dependencies:
   flutter_test:
     sdk: flutter

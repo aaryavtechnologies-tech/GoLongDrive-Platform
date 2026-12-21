@@ -1,3 +1,4 @@
+const { pushRide } = require('./push.service');
 // src/services/booking.service.js
 
 const Booking = require('../models/Booking.model');
@@ -363,6 +364,7 @@ const broadcastRideRequest = async (bookingId) => {
       await addTimelineEntry(booking._id, 'Ride Broadcasted', 'System',
         `Sent ride request to ${availableDrivers.length} online driver(s) for type "${normalised}"`);
       
+      pushRide('driver', availableDrivers.map(d => d._id), 'offer', booking.bookingId);
       const io = getIO();
       // Store which drivers received this broadcast so we can notify them when taken
       const broadcastedDriverIds = [];
@@ -398,6 +400,7 @@ const broadcastRideRequest = async (bookingId) => {
         if (isCityRide) {
           await addTimelineEntry(b._id, 'City Ride Timeout', 'System', 'No driver accepted within 1 minute.');
           if (b.customer) {
+            pushRide('customer', b.customer, 'unavailable', b.bookingId);
             const custSocketId = getCustomerSocket(b.customer);
             if (custSocketId) {
               const io = getIO();
@@ -469,6 +472,7 @@ const randomFallbackAssign = async (bookingId) => {
         `No eligible drivers (even offline) found for vehicle type "${normalised}" on this date.`);
       // Notify customer that no driver is available right now
       if (booking.customer) {
+        pushRide('customer', booking.customer, 'unavailable', booking.bookingId);
         const custSocketId = getCustomerSocket(booking.customer);
         if (custSocketId) {
           const io = getIO();
@@ -492,6 +496,8 @@ const randomFallbackAssign = async (bookingId) => {
     ).populate('customer', 'fullName phoneNumber profileImage');
     if (!booking) return;
 
+    pushRide('driver', selectedDriver._id, 'assigned', booking.bookingId);
+    pushRide('customer', booking.customer, 'assigned', booking.bookingId);
     // If the driver is online, mark as busy
     if (selectedDriver.onlineStatus === ONLINE_STATUS.ONLINE) {
       selectedDriver.availabilityStatus = AVAILABILITY_STATUS.BUSY;

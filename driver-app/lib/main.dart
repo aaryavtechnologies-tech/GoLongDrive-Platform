@@ -1,3 +1,4 @@
+import 'package:golongdrive_push/golongdrive_push.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
@@ -15,6 +16,9 @@ Future<void> main() async {
   }
   await ThemeService.instance.init();
   runApp(const GoLongDriveApp());
+  if (dotenv.isInitialized) {
+    await RidePush.instance.initialize(dotenv.env, 'com.golongdrive.driver');
+  }
 }
 
 class GoLongDriveApp extends StatelessWidget {
@@ -26,6 +30,7 @@ class GoLongDriveApp extends StatelessWidget {
       valueListenable: ThemeService.instance.themeMode,
       builder: (context, themeMode, child) {
         return MaterialApp.router(
+          scaffoldMessengerKey: RidePush.instance.messenger,
           title: 'GoLongDrive',
           debugShowCheckedModeBanner: false,
           theme: buildLightTheme(),

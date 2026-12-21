@@ -4,3 +4,6 @@ npm-debug.log
 .git
 uploads/
 logs/
+
+*firebase-adminsdk*.json
+*service-account*.json

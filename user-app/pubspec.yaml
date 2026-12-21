@@ -55,6 +55,8 @@ dependencies:
   socket_io_client: any
   flutter_dotenv: any
   url_launcher: ^6.3.2
+  golongdrive_push:
+    path: ../packages/golongdrive_push
 
 dev_dependencies:
   flutter_test:

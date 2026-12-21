@@ -1,3 +1,4 @@
+const { pushRide } = require('../services/push.service');
 // src/controllers/driver.booking.controller.js
 
 const Booking = require('../models/Booking.model');
@@ -131,6 +132,7 @@ const acceptRide = asyncHandler(async (req, res) => {
   const recipients = global._broadcastMap?.get(key);
   if (recipients?.length) notifyOtherDriversRideTaken(recipients, driverId, ride.bookingId);
   global._broadcastMap?.delete(key);
+  pushRide('customer', ride.customer, 'accepted', ride.bookingId);
   if (ride.customer) await notifyCustomerDriverAssigned(ride.customer, ride, req.user);
   return accepted(ride);
 });
@@ -191,6 +193,7 @@ const arriveRide = asyncHandler(async (req, res) => {
     console.error('Socket notification error on arrive:', err.message);
   }
 
+  pushRide('customer', booking.customer, 'arrived', booking.bookingId);
   emitBookingEvent('ride:driver_arrived', { bookingId: booking.bookingId });
 
   return sendSuccess(res, 200, 'Driver arrived at pickup location', { booking });
@@ -254,6 +257,7 @@ const startRide = asyncHandler(async (req, res) => {
     console.error('Socket error on start ride:', err.message);
   }
 
+  pushRide('customer', booking.customer, 'started', booking.bookingId);
   emitBookingEvent('ride:started', { bookingId: booking.bookingId });
 
   return sendSuccess(res, 200, 'Trip started', { booking });
@@ -313,6 +317,7 @@ const endRide = asyncHandler(async (req, res) => {
     console.error('Socket error on end ride:', err.message);
   }
 
+  pushRide('customer', booking.customer, 'payment', booking.bookingId);
   emitBookingEvent('ride:awaiting_payment', {
     bookingId: booking.bookingId,
     finalFare: booking.finalFare,
@@ -417,6 +422,7 @@ const completeRide = asyncHandler(async (req, res) => {
     console.error('Socket error on complete ride:', err.message);
   }
 
+  pushRide('customer', booking.customer, 'completed', booking.bookingId);
   emitBookingEvent('ride:completed', { bookingId: booking.bookingId, _id: booking._id });
 
   return sendSuccess(res, 200, 'Trip completed', { booking });
@@ -481,6 +487,7 @@ const cancelRide = asyncHandler(async (req, res) => {
     console.error('Socket notification error on driver cancel:', err.message);
   }
 
+  pushRide('customer', booking.customer, 'cancelled', booking.bookingId);
   emitBookingEvent('ride:cancelled', {
     bookingId: booking.bookingId,
     reason: cancellationText,

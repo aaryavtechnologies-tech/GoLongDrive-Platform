@@ -17,6 +17,7 @@ backend/uploads/**/*
 # Logs
 *.log
 *.log.gz
+backend/logs/*.json
 npm-debug.log*
 
 # OS
@@ -31,3 +32,13 @@ Thumbs.db
 *.apk
 *.ipa
 *.aab
+
+# Firebase Admin credentials stay outside the repository
+*firebase-adminsdk*.json
+*service-account*.json
+**/GoogleService-Info.plist
+**/google-services.json
+packages/*/.dart_tool/
+packages/*/.flutter-plugins-dependencies
+packages/*/build/
+packages/*/pubspec.lock

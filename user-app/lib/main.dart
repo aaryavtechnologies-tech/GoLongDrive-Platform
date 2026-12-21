@@ -1,3 +1,4 @@
+import 'package:golongdrive_push/golongdrive_push.dart';
 // lib/main.dart
 import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
@@ -11,4 +12,7 @@ Future<void> main() async {
     debugPrint("Failed to load .env file: $e");
   }
   runApp(const GoLongDriveApp());
+  if (dotenv.isInitialized) {
+    await RidePush.instance.initialize(dotenv.env, 'com.golongdrive.userapp');
+  }
 }

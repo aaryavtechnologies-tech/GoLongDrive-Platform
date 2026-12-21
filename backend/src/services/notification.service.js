@@ -3,6 +3,7 @@
 const Notification = require('../models/Notification.model');
 const { getIO } = require('../config/socket');
 const logger = require('../utils/logger');
+const { pushNotice } = require('./push.service');
 
 /**
  * Send a notification to a specific user (saves to DB and emits via socket if online)
@@ -28,6 +29,12 @@ const sendNotification = async ({ userId, userType, title, message, notification
       logger.warn(`Socket emission failed for notification: ${socketError.message}`);
     }
 
+    // Ride requests already receive a short-lived offer from the booking
+    // dispatcher after driver eligibility has been checked.
+    if (notificationType !== 'Booking Created' && ['Customer', 'Driver'].includes(userType)) {
+      pushNotice(userType.toLowerCase(), userId, title);
+    }
+
     return notification;
   } catch (error) {
     logger.error(`Failed to send notification to ${userId}: ${error.message}`);
@@ -39,6 +46,7 @@ const sendNotification = async ({ userId, userType, title, message, notification
  * Broadcast notification to a group of users
  */
 const broadcastNotification = async (userType, title, message, notificationType = 'System Notification') => {
+  require('./push.service').broadcast(userType.toLowerCase(), title, message);
   try {
     // For MVP, we simply emit to a common room (e.g. "Customer", "Driver")
     // Database persistence for broadcast to thousands of users requires a different strategy 

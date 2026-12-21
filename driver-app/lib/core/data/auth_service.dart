@@ -1,3 +1,4 @@
+import 'package:golongdrive_push/golongdrive_push.dart';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -219,6 +220,7 @@ class AuthService {
   }
 
   static Future<void> clearAuth() async {
+    RidePush.instance.signOut(await getToken());
     _resetSession();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(legacyRideCache);

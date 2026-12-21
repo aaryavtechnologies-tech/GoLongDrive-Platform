@@ -4,7 +4,7 @@ const logger = require('../utils/logger');
 
 const maskSensitiveData = (obj) => {
   if (!obj || typeof obj !== 'object') return obj;
-  const sensitiveKeys = ['password', 'token', 'authorization', 'newpassword', 'currentpassword', 'otp'];
+  const sensitiveKeys = ['password', 'token', 'previoustoken', 'authorization', 'newpassword', 'currentpassword', 'otp'];
   
   const replacer = (key, value) => {
     if (sensitiveKeys.includes(key.toLowerCase())) {

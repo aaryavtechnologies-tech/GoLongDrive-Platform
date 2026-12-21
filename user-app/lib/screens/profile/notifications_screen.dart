@@ -1,3 +1,4 @@
+import 'package:geolocator/geolocator.dart';
 // lib/screens/profile/notifications_screen.dart
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
@@ -7,15 +8,6 @@ import '../../core/theme/app_text_styles.dart';
 import '../../models/notification_item.dart';
 import '../../widgets/back_button.dart';
 
-/// Notifications — reached from Profile > "Notifications".
-///
-/// ============================= BACKEND HOOKUP =============================
-/// UI-only — see the full checklist in `models/notification_item.dart`.
-/// In short: `_notifications` is hardcoded mock data in this State and
-/// "read" state lives only in local `setState` (lost on screen close).
-/// Replace with a real fetch + a push (FCM/APNs) subscription, and persist
-/// read/unread server-side instead of locally.
-/// ===========================================================================
 import '../../core/services/notification_service.dart';
 
 class NotificationsScreen extends StatefulWidget {
@@ -86,6 +78,20 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           padding: const EdgeInsets.fromLTRB(24, 20, 24, 32),
           children: [
             _buildTopBar(hasUnread),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Push notification settings'),
+              trailing: const Icon(Icons.open_in_new),
+              onTap: () async {
+                try {
+                  if (await Geolocator.openAppSettings()) return;
+                } catch (_) {}
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                      content: Text('Open Settings → Apps → GoLongDrive → Notifications.')));
+                }
+              },
+            ),
             const SizedBox(height: 20),
             if (_isLoading)
               const Padding(

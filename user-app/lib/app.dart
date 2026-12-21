@@ -1,3 +1,4 @@
+import 'package:golongdrive_push/golongdrive_push.dart';
 // lib/app.dart
 import 'package:flutter/material.dart';
 import 'core/theme/app_theme.dart';
@@ -28,6 +29,7 @@ class _GoLongDriveAppState extends State<GoLongDriveApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      scaffoldMessengerKey: RidePush.instance.messenger,
       title: 'GoLongDrive',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,

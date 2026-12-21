@@ -1,3 +1,5 @@
+import 'package:golongdrive_push/golongdrive_push.dart';
+import '../../core/services/auth_service.dart';
 // lib/screens/home/home_screen.dart
 import 'dart:async';
 import 'dart:math' as math;
@@ -57,6 +59,13 @@ class _HomeScreenState extends State<HomeScreen>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      RidePush.instance.bind(ApiClient.baseUrl, AuthService.getAccessTokenForRequest, (event) {
+        if (!mounted) return;
+        Navigator.of(context).pushNamed(event == 'broadcast' ? AppRoutes.notifications : AppRoutes.myRides);
+      });
+    });
 
     // Listen to real-time cancellation events from socket
     _rideCancelledSub = UserSocketService.onRideCancelled.listen((data) {

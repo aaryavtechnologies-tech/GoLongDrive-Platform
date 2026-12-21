@@ -1,3 +1,4 @@
+import 'package:golongdrive_push/golongdrive_push.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
@@ -56,6 +57,19 @@ class _DashboardScreenState extends State<DashboardScreen>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      RidePush.instance.bind(ApiService.baseUrl, AuthService.getAccessTokenForRequest, (event) {
+        if (!mounted) return;
+        if (event == 'offer') {
+          context.push('/rides/available');
+        } else if (event == 'broadcast') {
+          context.push('/profile/notifications');
+        } else {
+          context.go('/tabs?tab=${event == 'approved' || event == 'account' ? 3 : 1}&push=${DateTime.now().microsecondsSinceEpoch}');
+        }
+      });
+    });
     _cityRideAlertController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 620),
