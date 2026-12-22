@@ -3,14 +3,14 @@ const assert = require('node:assert/strict');
 const { tips, tipForSlot, sendCustomerTip } = require('../src/cron/customerTips');
 const { payload } = require('../src/services/push.service');
 
-test('rotates all 140 customer messages on consecutive two-hour slots', () => {
-  assert.equal(tips.length, 140);
-  assert.equal(new Set(tips.map(item => item[0])).size, 140);
+test('rotates all 200 customer messages on consecutive two-hour slots', () => {
+  assert.equal(tips.length, 200);
+  assert.equal(new Set(tips.map(item => item[0])).size, 200);
   const start = Date.UTC(2026, 0, 1);
-  for (let slot = 0; slot < 140; slot++) {
-    assert.deepEqual(tipForSlot(new Date(start + slot * 7200000)), tips[(Math.floor(start / 7200000) + slot) % 140]);
+  for (let slot = 0; slot < 200; slot++) {
+    assert.deepEqual(tipForSlot(new Date(start + slot * 7200000)), tips[(Math.floor(start / 7200000) + slot) % 200]);
   }
-  assert.deepEqual(tipForSlot(new Date(start + 140 * 7200000)), tipForSlot(new Date(start)));
+  assert.deepEqual(tipForSlot(new Date(start + 200 * 7200000)), tipForSlot(new Date(start)));
 });
 
 test('claims each two-hour slot once and addresses only customer devices', async () => {
