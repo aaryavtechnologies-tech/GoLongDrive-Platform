@@ -63,6 +63,7 @@ class _HomeScreenState extends State<HomeScreen>
       if (!mounted) return;
       RidePush.instance.bind(ApiClient.baseUrl, AuthService.getAccessTokenForRequest, (event) {
         if (!mounted) return;
+        if (event == 'tip') return;
         Navigator.of(context).pushNamed(event == 'broadcast' ? AppRoutes.notifications : AppRoutes.myRides);
       });
     });

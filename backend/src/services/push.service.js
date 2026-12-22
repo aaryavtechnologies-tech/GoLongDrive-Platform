@@ -21,12 +21,14 @@ function payload(event, bookingId, notice) {
   const [title, body] = notice || messages[event];
   const seconds = event === 'offer' ? 60 : 3600;
   const tag = bookingId ? 'ride-' + bookingId : undefined;
+  const isTip = event === 'tip';
   return {
     notification: { title, body },
     data: { event, ...(bookingId ? { bookingId: String(bookingId) } : {}) },
     android: {
-      priority: 'high', ttl: seconds * 1000,
-      notification: { channelId: 'golongdrive_updates', sound: 'default', visibility: 'private', tag },
+      priority: isTip ? 'normal' : 'high', ttl: seconds * 1000,
+      notification: { channelId: isTip ? 'golongdrive_tips' : 'golongdrive_updates',
+        sound: 'default', visibility: 'private', tag: isTip ? 'customer-hourly-tip' : tag },
     },
     apns: {
       headers: { 'apns-push-type': 'alert', 'apns-priority': '10',
@@ -67,19 +69,21 @@ async function deliver(client, devices, message) {
 async function dispatch(role, ids, event, bookingId, notice, provider = messaging) {
   try {
     const client = provider();
-    if (!client || !['driver', 'customer'].includes(role)) return;
+    if (!client || !['driver', 'customer'].includes(role)) return false;
     const filter = { role };
     if (ids !== null) {
       const recipients = [ids].flat().filter(Boolean).map(id => id._id || id);
-      if (!recipients.length) return;
+      if (!recipients.length) return false;
       filter.userId = { $in: recipients };
-    } else if (event !== 'broadcast') return;
+    } else if (!['broadcast', 'tip'].includes(event)) return false;
     const message = payload(event, bookingId, notice);
     const cursor = PushDevice.find(filter).select('token userId').lean().cursor();
     await cursor.eachAsync(batch => deliver(client, batch, message), { batchSize: 500 });
+    return true;
   } catch (err) {
     // A provider outage must never roll back an accepted ride or payment.
     console.warn('FCM dispatch failed', err.code || err.name);
+    return false;
   }
 }
 

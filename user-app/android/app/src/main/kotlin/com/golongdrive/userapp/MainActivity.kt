@@ -15,6 +15,10 @@ class MainActivity : FlutterActivity() {
             )
             channel.enableVibration(true)
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+            val tips = NotificationChannel(
+                "golongdrive_tips", "Travel tips", NotificationManager.IMPORTANCE_DEFAULT
+            )
+            getSystemService(NotificationManager::class.java).createNotificationChannel(tips)
         }
     }
 }

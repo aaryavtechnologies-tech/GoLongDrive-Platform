@@ -107,7 +107,7 @@ class RidePush with WidgetsBindingObserver {
     messenger.currentState?.showSnackBar(
       SnackBar(
         content: Text([n.title, n.body].whereType<String>().join('\n')),
-        action: SnackBarAction(
+        action: message.data['event'] == 'tip' ? null : SnackBarAction(
           label: 'View',
           onPressed: () => _opened(message),
         ),
