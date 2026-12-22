@@ -2,7 +2,7 @@
 
 The backend sends visible Firebase Cloud Messaging (FCM) alerts. Android and iOS display these when the app is suspended or closed. While the app is open, existing live ride events continue and FCM shows a banner. Taps open the relevant app screen and fetch current authenticated data. A tap never accepts a ride. Offers expire at FCM after 60 seconds and other events after one hour. Android uses a high importance channel named Ride updates.
 
-Customer devices also receive one travel tip at the start of each UTC hour. One hundred messages rotate in order and repeat after one hundred hours. The backend stores a unique send record for each hour in MongoDB so multiple server processes do not send duplicates. Tips go only to registered customer devices and use the separate Android Travel tips channel at default importance. Customers can silence that channel in Android settings while keeping Ride updates enabled. The scheduler starts with the backend and requires its Firebase project configuration and MongoDB connection.
+Customer devices also receive one travel tip at the start of each UTC hour. One hundred forty messages rotate in order and repeat after one hundred forty hours. The backend stores a unique send record for each hour in MongoDB so multiple server processes do not send duplicates. Tips go only to registered customer devices and use the separate Android Travel tips channel at default importance. Customers can silence that channel in Android settings while keeping Ride updates enabled. The scheduler starts with the backend and requires its Firebase project configuration and MongoDB connection.
 
 ## Configure one Firebase project
 
