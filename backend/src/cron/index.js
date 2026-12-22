@@ -6,16 +6,16 @@ const logger = require('../utils/logger');
 const fs = require('fs');
 const path = require('path');
 const mongoose = require('mongoose');
-const { sendHourlyCustomerTip } = require('./hourlyCustomerTips');
+const { sendCustomerTip } = require('./customerTips');
 
 const setupCronJobs = () => {
-  // A single message per UTC hour across all backend instances.
-  cron.schedule('0 * * * *', async () => {
+  // A single message every two UTC hours across all backend instances.
+  cron.schedule('0 */2 * * *', async () => {
     if (!process.env.FIREBASE_PROJECT_ID) return;
     try {
-      await sendHourlyCustomerTip();
+      await sendCustomerTip();
     } catch (error) {
-      logger.error(`Cron (Hourly Customer Tip) Error: ${error.message}`);
+      logger.error(`Cron (Customer Tip) Error: ${error.message}`);
     }
   }, { timezone: 'Etc/UTC' });
   // 1. Expire Coupons - Runs daily at midnight

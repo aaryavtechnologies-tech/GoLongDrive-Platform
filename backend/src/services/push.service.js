@@ -19,7 +19,7 @@ const messages = {
 
 function payload(event, bookingId, notice) {
   const [title, body] = notice || messages[event];
-  const seconds = event === 'offer' ? 60 : 3600;
+  const seconds = event === 'offer' ? 60 : event === 'tip' ? 7200 : 3600;
   const tag = bookingId ? 'ride-' + bookingId : undefined;
   const isTip = event === 'tip';
   return {

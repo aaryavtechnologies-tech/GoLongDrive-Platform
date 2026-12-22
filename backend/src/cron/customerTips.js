@@ -144,28 +144,28 @@ const tips = Object.freeze([
   ['Plan your next stop', 'Choose your destination in GoLongDrive when you are ready.'],
 ]);
 
-function hourKey(now) {
-  return Math.floor(now.getTime() / 3600000);
+function twoHourSlot(now) {
+  return Math.floor(now.getTime() / 7200000);
 }
 
-function tipForHour(now) {
-  return tips[hourKey(now) % tips.length];
+function tipForSlot(now) {
+  return tips[twoHourSlot(now) % tips.length];
 }
 
-async function sendHourlyCustomerTip(
+async function sendCustomerTip(
   now = new Date(),
   collection = mongoose.connection.db.collection('scheduled_notifications'),
   send = dispatch,
 ) {
-  const hour = hourKey(now);
+  const slot = twoHourSlot(now);
   try {
-    // The unique MongoDB _id permits only one server process to claim this hour.
-    await collection.insertOne({ _id: `customer-tip-${hour}`, createdAt: now });
+    // The unique MongoDB _id permits one send per two-hour slot across servers.
+    await collection.insertOne({ _id: `customer-tip-2h-${slot}`, createdAt: now });
   } catch (error) {
     if (error.code === 11000) return false;
     throw error;
   }
-  return send('customer', null, 'tip', null, tipForHour(now));
+  return send('customer', null, 'tip', null, tipForSlot(now));
 }
 
-module.exports = { tips, hourKey, tipForHour, sendHourlyCustomerTip };
+module.exports = { tips, twoHourSlot, tipForSlot, sendCustomerTip };
