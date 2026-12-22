@@ -33,7 +33,7 @@ FirebaseOptions? pushOptions(
 }
 
 /// FCM notification payloads are displayed by Android/APNs while suspended.
-/// The client uses only an event name to open fresh, authenticated data.
+/// The client opens fresh, authenticated ride data from an event and booking ID.
 class RidePush with WidgetsBindingObserver {
   RidePush._();
   static final instance = RidePush._();
@@ -41,10 +41,10 @@ class RidePush with WidgetsBindingObserver {
   static const _storage = FlutterSecureStorage();
   static const _key = 'registered_fcm_token';
   FirebaseMessaging? _fcm;
-  String? _pending;
+  ({String event, String? bookingId})? _pending;
   String? _base;
   Future<String?> Function()? _access;
-  void Function(String)? _open;
+  void Function(String, String?)? _open;
   Timer? _retry;
   bool _requested = false;
   int _generation = 0;
@@ -79,7 +79,7 @@ class RidePush with WidgetsBindingObserver {
   void bind(
     String base,
     Future<String?> Function() access,
-    void Function(String) open,
+    void Function(String, String?) open,
   ) {
     _base = base;
     _access = access;
@@ -87,17 +87,18 @@ class RidePush with WidgetsBindingObserver {
     final pending = _pending;
     if (pending != null) {
       _pending = null;
-      open(pending);
+      open(pending.event, pending.bookingId);
     }
     _sync();
   }
 
   void _opened(RemoteMessage message) {
     final event = message.data['event']?.toString() ?? 'broadcast';
+    final bookingId = message.data['bookingId']?.toString();
     if (_open == null) {
-      _pending = event;
+      _pending = (event: event, bookingId: bookingId);
     } else {
-      _open!(event);
+      _open!(event, bookingId);
     }
   }
 
@@ -107,10 +108,9 @@ class RidePush with WidgetsBindingObserver {
     messenger.currentState?.showSnackBar(
       SnackBar(
         content: Text([n.title, n.body].whereType<String>().join('\n')),
-        action: message.data['event'] == 'tip' ? null : SnackBarAction(
-          label: 'View',
-          onPressed: () => _opened(message),
-        ),
+        action: message.data['event'] == 'tip'
+            ? null
+            : SnackBarAction(label: 'View', onPressed: () => _opened(message)),
       ),
     );
   }
@@ -139,7 +139,11 @@ class RidePush with WidgetsBindingObserver {
           if (auth == null || generation != _generation) return;
           final settings = _requested
               ? await fcm.getNotificationSettings()
-              : await fcm.requestPermission(alert: true, badge: true, sound: true);
+              : await fcm.requestPermission(
+                  alert: true,
+                  badge: true,
+                  sound: true,
+                );
           _requested = true;
           if (generation != _generation) return;
           if (settings.authorizationStatus == AuthorizationStatus.denied) {

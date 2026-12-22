@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart' show ValueKey;
+import 'package:flutter/material.dart';
 import '../features/profile/driver_photo_screen.dart';
 import 'package:go_router/go_router.dart';
 
@@ -69,7 +69,10 @@ final GoRouter appRouter = GoRouter(
         location == '/login' ||
         location.startsWith('/auth/');
 
-    if (loggedIn && !isPublicRoute && location != '/driver-photo' && !AuthService.photoReady) return '/driver-photo';
+    if (loggedIn &&
+        !isPublicRoute &&
+        location != '/driver-photo' &&
+        !AuthService.photoReady) return '/driver-photo';
     if (!loggedIn && !isPublicRoute) return '/login';
     if (loggedIn && (location == '/login' || location == '/onboarding')) {
       return '/tabs';
@@ -77,7 +80,9 @@ final GoRouter appRouter = GoRouter(
     return null;
   },
   routes: [
-    GoRoute(path: '/driver-photo', builder: (_, __) => const DriverPhotoScreen(requiredPhoto: true)),
+    GoRoute(
+        path: '/driver-photo',
+        builder: (_, __) => const DriverPhotoScreen(requiredPhoto: true)),
     GoRoute(path: '/', builder: (context, state) => const SplashScreen()),
     GoRoute(
         path: '/onboarding',
@@ -154,7 +159,9 @@ final GoRouter appRouter = GoRouter(
       builder: (context, state) {
         final tabParam = state.uri.queryParameters['tab'];
         final initialTab = int.tryParse(tabParam ?? '') ?? 0;
-        return TabShell(key: ValueKey(state.uri.queryParameters['push']), initialTab: initialTab);
+        return TabShell(
+            key: ValueKey(state.uri.queryParameters['push']),
+            initialTab: initialTab);
       },
     ),
 
@@ -171,7 +178,26 @@ final GoRouter appRouter = GoRouter(
     // extra: {'rideId': String} -- set by Dashboard's "New Ride" quick action.
     GoRoute(
         path: '/rides/incoming',
-        builder: (context, state) => const IncomingRequestScreen()),
+        pageBuilder: (context, state) => CustomTransitionPage<void>(
+              key: state.pageKey,
+              opaque: false,
+              barrierDismissible: false,
+              barrierColor: Colors.black54,
+              child: Center(
+                child: Dialog(
+                  clipBehavior: Clip.antiAlias,
+                  insetPadding: const EdgeInsets.symmetric(horizontal: 18),
+                  child: SizedBox(
+                    width: 430,
+                    height: MediaQuery.sizeOf(context).height * 0.78,
+                    child: const IncomingRequestScreen(),
+                  ),
+                ),
+              ),
+              transitionsBuilder:
+                  (context, animation, secondaryAnimation, child) =>
+                      FadeTransition(opacity: animation, child: child),
+            )),
     GoRoute(
         path: '/city-rides',
         builder: (context, state) => const CityRidesScreen()),

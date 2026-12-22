@@ -13,7 +13,7 @@ import '../../core/widgets/app_button.dart';
 /// this driver (both broadcast and fallback-assigned).
 ///
 /// Behaviour:
-///  • 120-second countdown ring.  Auto-declines on expiry.
+///  • 10-second countdown from the server offer deadline.
 ///  • [ride:request_taken] socket event → shows "Another Driver Accepted" state.
 ///  • Sound is played when this screen opens (caller passes sound-already-played
 ///    flag if the dashboard already played it, but we play it here too for safety).
@@ -26,8 +26,8 @@ class IncomingRequestScreen extends StatefulWidget {
 
 class _IncomingRequestScreenState extends State<IncomingRequestScreen>
     with SingleTickerProviderStateMixin {
-  static const _requestTotalSeconds = 120;
-  int _requestSeconds = 120;
+  static const _requestTotalSeconds = 10;
+  int _requestSeconds = 10;
   late final AnimationController _timerController;
   final AudioPlayer _audioPlayer = AudioPlayer();
   bool _resolved = false;
@@ -42,7 +42,7 @@ class _IncomingRequestScreenState extends State<IncomingRequestScreen>
   void initState() {
     super.initState();
     // Animation controller will be initialized in didChangeDependencies
-    
+
     // Play notification sound
     _playSound();
 
@@ -52,7 +52,7 @@ class _IncomingRequestScreenState extends State<IncomingRequestScreen>
         final myBookingId =
             (_booking['bookingId'] ?? _booking['_id'])?.toString();
         if (myBookingId == takenBookingId && mounted) {
-          if (!_resolved) _showMissed('Another Driver Accepted');
+          if (!_resolved) _showMissed('Someone already accepted this ride.');
         }
       }
     });
@@ -69,16 +69,18 @@ class _IncomingRequestScreenState extends State<IncomingRequestScreen>
       _booking = args?['booking'];
 
       int initialSeconds = _requestTotalSeconds;
-      if (_booking != null && _booking['createdAt'] != null) {
-        final createdAt = DateTime.tryParse(_booking['createdAt'].toString());
-        if (createdAt != null) {
-          final elapsed = DateTime.now().toUtc().difference(createdAt).inSeconds;
-          initialSeconds = _requestTotalSeconds - elapsed;
-        }
+      final expiresAt = DateTime.tryParse(
+        _booking?['offerExpiresAt']?.toString() ?? '',
+      );
+      if (expiresAt != null) {
+        initialSeconds = expiresAt.difference(DateTime.now()).inSeconds;
       }
 
       if (initialSeconds <= 0) {
-        initialSeconds = 1; // Expire immediately in next frame
+        initialSeconds = 1;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _showMissed('Request Expired');
+        });
       }
 
       _requestSeconds = initialSeconds;
@@ -87,7 +89,8 @@ class _IncomingRequestScreenState extends State<IncomingRequestScreen>
         vsync: this,
         duration: Duration(seconds: _requestSeconds),
       )..addStatusListener((status) {
-          if (status == AnimationStatus.completed) _showMissed('Request Expired');
+          if (status == AnimationStatus.completed)
+            _showMissed('Request Expired');
         });
       _timerController.forward();
     }
@@ -136,7 +139,8 @@ class _IncomingRequestScreenState extends State<IncomingRequestScreen>
     final bookingMongoId = booking['_id']?.toString() ?? '';
 
     try {
-      final res = await ApiService.post('/driver/bookings/rides/$bookingMongoId/accept');
+      final res = await ApiService.post(
+          '/driver/bookings/rides/$bookingMongoId/accept');
 
       if (!mounted) return;
       setState(() => _loading = false);
@@ -147,14 +151,15 @@ class _IncomingRequestScreenState extends State<IncomingRequestScreen>
             const SnackBar(content: Text('Ride accepted successfully!')),
           );
           // Navigate to current ride / dashboard
-          context.pushReplacement('/tabs?tab=1');
+          context.go('/tabs?tab=1');
         }
       } else {
         // Accept failed (e.g. another driver was faster) — show missed state
         if (mounted) {
           setState(() {
             _showMissedState = true;
-            _missedReason = driverFailure(res.statusCode, res.body, action: 'accept ride');
+            _missedReason =
+                driverFailure(res.statusCode, res.body, action: 'accept ride');
           });
         }
       }
@@ -163,6 +168,7 @@ class _IncomingRequestScreenState extends State<IncomingRequestScreen>
       setState(() => _loading = false);
       // On network error, re-allow the user to retry by resetting resolved
       _resolved = false;
+      _timerController.forward();
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Network error. Please try again.')),
       );
@@ -229,8 +235,8 @@ class _IncomingRequestScreenState extends State<IncomingRequestScreen>
                 const SizedBox(height: 12),
                 Text(
                   _missedReason,
-                  style: TextStyle(
-                      color: AppColors.textSecondary, fontSize: 16),
+                  style:
+                      TextStyle(color: AppColors.textSecondary, fontSize: 16),
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 48),
@@ -252,8 +258,9 @@ class _IncomingRequestScreenState extends State<IncomingRequestScreen>
     final customer = b['customer'] is Map ? b['customer'] : {};
 
     // ── FIXED BUG 8: Backend sends pickupAddress / dropAddress directly ─────
-    final pickupAddress =
-        b['pickupAddress'] ?? b['pickupLocation']?['address'] ?? 'Unknown Pickup';
+    final pickupAddress = b['pickupAddress'] ??
+        b['pickupLocation']?['address'] ??
+        'Unknown Pickup';
     final dropAddress =
         b['dropAddress'] ?? b['dropoffLocation']?['address'] ?? 'Unknown Drop';
 
@@ -297,8 +304,7 @@ class _IncomingRequestScreenState extends State<IncomingRequestScreen>
                               shape: BoxShape.circle, color: AppColors.gold),
                         ),
                         const SizedBox(width: 10),
-                        Text('New Ride Request',
-                            style: AppText.cardHeadline),
+                        Text('New Ride Request', style: AppText.cardHeadline),
                       ],
                     ),
                     AnimatedBuilder(
@@ -345,21 +351,32 @@ class _IncomingRequestScreenState extends State<IncomingRequestScreen>
                           const SizedBox(height: 8),
                           // Price Breakdown Container
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 12),
                             decoration: BoxDecoration(
                               color: AppColors.surfaceAlt2,
                               borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: AppColors.divider.withValues(alpha: 0.5)),
+                              border: Border.all(
+                                  color:
+                                      AppColors.divider.withValues(alpha: 0.5)),
                             ),
                             child: Column(
                               children: [
                                 // Show base fare row only for long rides (baseFare > 0)
                                 if ((b['baseFare'] ?? 0) > 0) ...[
                                   Row(
-                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
                                     children: [
-                                      Text('Base Fare', style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
-                                      Text('₹${b['baseFare']}', style: TextStyle(color: AppColors.textPrimary, fontSize: 13, fontWeight: FontWeight.w600)),
+                                      Text('Base Fare',
+                                          style: TextStyle(
+                                              color: AppColors.textSecondary,
+                                              fontSize: 13)),
+                                      Text('₹${b['baseFare']}',
+                                          style: TextStyle(
+                                              color: AppColors.textPrimary,
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w600)),
                                     ],
                                   ),
                                   const SizedBox(height: 6),
@@ -367,29 +384,53 @@ class _IncomingRequestScreenState extends State<IncomingRequestScreen>
                                   Container(
                                     width: double.infinity,
                                     margin: const EdgeInsets.only(bottom: 8),
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 8, vertical: 4),
                                     decoration: BoxDecoration(
-                                      color: Colors.teal.withValues(alpha: 0.10),
+                                      color:
+                                          Colors.teal.withValues(alpha: 0.10),
                                       borderRadius: BorderRadius.circular(6),
                                     ),
-                                    child: const Text('⚡ Short Ride — KM charge only', style: TextStyle(color: Colors.teal, fontSize: 12, fontWeight: FontWeight.w600)),
+                                    child: const Text(
+                                        '⚡ Short Ride — KM charge only',
+                                        style: TextStyle(
+                                            color: Colors.teal,
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600)),
                                   ),
                                 ],
                                 Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
                                   children: [
-                                    Text('Distance Charge', style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
-                                    Text('₹${b['distanceCharge'] ?? 0}', style: TextStyle(color: AppColors.textPrimary, fontSize: 13, fontWeight: FontWeight.w600)),
+                                    Text('Distance Charge',
+                                        style: TextStyle(
+                                            color: AppColors.textSecondary,
+                                            fontSize: 13)),
+                                    Text('₹${b['distanceCharge'] ?? 0}',
+                                        style: TextStyle(
+                                            color: AppColors.textPrimary,
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600)),
                                   ],
                                 ),
                                 const SizedBox(height: 8),
                                 Divider(height: 1, color: AppColors.divider),
                                 const SizedBox(height: 8),
                                 Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
                                   children: [
-                                    const Text('Total Estimated Fare', style: TextStyle(color: AppColors.gold, fontSize: 14, fontWeight: FontWeight.bold)),
-                                    Text('₹${estimatedFare.toString()}', style: const TextStyle(color: AppColors.gold, fontSize: 16, fontWeight: FontWeight.bold)),
+                                    const Text('Total Estimated Fare',
+                                        style: TextStyle(
+                                            color: AppColors.gold,
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.bold)),
+                                    Text('₹${estimatedFare.toString()}',
+                                        style: const TextStyle(
+                                            color: AppColors.gold,
+                                            fontSize: 16,
+                                            fontWeight: FontWeight.bold)),
                                   ],
                                 ),
                               ],
@@ -439,7 +480,8 @@ class _IncomingRequestScreenState extends State<IncomingRequestScreen>
                                               color: AppColors.textPrimary,
                                               fontSize: 14,
                                               fontWeight: FontWeight.w700)),
-                                      if (pickupDate != null || pickupTime.isNotEmpty)
+                                      if (pickupDate != null ||
+                                          pickupTime.isNotEmpty)
                                         Text(
                                           pickupDate != null
                                               ? '${pickupDate.day}/${pickupDate.month}/${pickupDate.year} $pickupTime'
@@ -477,8 +519,7 @@ class _IncomingRequestScreenState extends State<IncomingRequestScreen>
                                         height: 36,
                                         color: AppColors.divider),
                                     Icon(Icons.location_on,
-                                        size: 12,
-                                        color: AppColors.textMuted),
+                                        size: 12, color: AppColors.textMuted),
                                   ],
                                 ),
                                 const SizedBox(width: 14),
@@ -487,8 +528,7 @@ class _IncomingRequestScreenState extends State<IncomingRequestScreen>
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
                                     children: [
-                                      Text('Pickup',
-                                          style: AppText.smallLabel),
+                                      Text('Pickup', style: AppText.smallLabel),
                                       const SizedBox(height: 4),
                                       Text(pickupAddress,
                                           style: TextStyle(
@@ -496,8 +536,7 @@ class _IncomingRequestScreenState extends State<IncomingRequestScreen>
                                               fontSize: 14,
                                               height: 1.3)),
                                       const SizedBox(height: 20),
-                                      Text('Drop',
-                                          style: AppText.smallLabel),
+                                      Text('Drop', style: AppText.smallLabel),
                                       const SizedBox(height: 4),
                                       Text(dropAddress,
                                           style: TextStyle(
@@ -517,9 +556,10 @@ class _IncomingRequestScreenState extends State<IncomingRequestScreen>
                                   size: 14, color: AppColors.textMuted),
                               const SizedBox(width: 6),
                               Text(
-                                paymentMethod.toString().toLowerCase() == 'cash'
-                                    ? 'Cash · Coming soon'
-                                    : paymentMethod.toString(),
+                                  paymentMethod.toString().toLowerCase() ==
+                                          'cash'
+                                      ? 'Cash · Coming soon'
+                                      : paymentMethod.toString(),
                                   style: TextStyle(
                                       color: AppColors.textMuted,
                                       fontSize: 13)),

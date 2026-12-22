@@ -27,11 +27,12 @@ test('private alerts use only matching accounts and an empty recipient list neve
   } });
   await dispatch('driver', [{ _id: 'a' }], 'offer', 'CAB-1', null, provider);
   await dispatch('customer', 'a', 'accepted', 'CAB-1', null, provider);
+  await dispatch('driver', ['b'], 'taken', 'CAB-1', null, provider);
   await dispatch('driver', 'b', 'broadcast', null,
     ['Account update', 'Open GoLongDrive to view your notification.'], provider);
   await dispatch('driver', [], 'offer', 'CAB-1', null, provider);
   await dispatch('customer', null, 'cancelled', 'CAB-1', null, provider);
-  assert.deepEqual(sent, [['driver-a'], ['passenger-a'], ['driver-b']]);
+  assert.deepEqual(sent, [['driver-a'], ['passenger-a'], ['driver-b'], ['driver-b']]);
 });
 
 const invoke = (handler, body, owner = 'a') => new Promise((resolve, reject) =>
@@ -63,13 +64,14 @@ test('device ownership follows authenticated login and stale logout cannot detac
 
 test('lock screen payload is a visible, short-lived alert without sensitive ride data', () => {
   const m = payload('offer', 'CAB-123');
-  assert.equal(m.android.ttl, 60000);
+  assert.equal(m.android.ttl, 10000);
   assert.equal(m.android.priority, 'high');
-  assert.equal(m.android.notification.channelId,'golongdrive_updates');
+  assert.equal(m.android.notification.channelId,'golongdrive_ride_requests_v2');
+  assert.equal(m.android.notification.sound,'ride_request');
   assert.equal(m.apns.headers['apns-push-type'], 'alert');
   assert.ok(m.notification.body);
   assert.deepEqual(m.data, {event:'offer',bookingId:'CAB-123'});
-  for (const event of ['assigned','arrived','accepted','started','completed','cancelled','paid','payment','approved','unavailable','account']) {
+  for (const event of ['taken','assigned','arrived','accepted','started','completed','cancelled','paid','payment','approved','unavailable','account']) {
     assert.ok(payload(event).notification.title);
   }
 });

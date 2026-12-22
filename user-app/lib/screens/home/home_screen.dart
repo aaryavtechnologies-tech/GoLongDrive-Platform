@@ -61,10 +61,13 @@ class _HomeScreenState extends State<HomeScreen>
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      RidePush.instance.bind(ApiClient.baseUrl, AuthService.getAccessTokenForRequest, (event) {
+      RidePush.instance
+          .bind(ApiClient.baseUrl, AuthService.getAccessTokenForRequest,
+              (event, bookingId) {
         if (!mounted) return;
         if (event == 'tip') return;
-        Navigator.of(context).pushNamed(event == 'broadcast' ? AppRoutes.notifications : AppRoutes.myRides);
+        Navigator.of(context).pushNamed(
+            event == 'broadcast' ? AppRoutes.notifications : AppRoutes.myRides);
       });
     });
 
@@ -80,7 +83,8 @@ class _HomeScreenState extends State<HomeScreen>
     });
 
     // Listen to local cancellation events from booking service
-    _localCancelledSub = BookingService.onLocalBookingCancelled.listen((cancelledId) {
+    _localCancelledSub =
+        BookingService.onLocalBookingCancelled.listen((cancelledId) {
       if (!mounted) return;
       setState(() => _activeBooking = null);
       _fetchRecentBookings();
@@ -89,7 +93,8 @@ class _HomeScreenState extends State<HomeScreen>
     // Listen to status update events
     _statusUpdateSub = UserSocketService.onStatusUpdate.listen((data) {
       if (!mounted) return;
-      final status = (data['status'] ?? data['rideStatus'] ?? '').toString().toLowerCase();
+      final status =
+          (data['status'] ?? data['rideStatus'] ?? '').toString().toLowerCase();
       if (status.contains('cancel') || status.contains('complete')) {
         setState(() => _activeBooking = null);
       }
@@ -110,10 +115,16 @@ class _HomeScreenState extends State<HomeScreen>
       Map<String, dynamic>? activeRide;
       final currentRide = await BookingService.getCurrentActiveRide();
       if (currentRide != null) {
-        final cId = (currentRide['bookingId'] ?? currentRide['_id'] ?? '').toString();
-        final cStatus = (currentRide['rideStatus'] ?? currentRide['status'] ?? '').toString().toLowerCase();
+        final cId =
+            (currentRide['bookingId'] ?? currentRide['_id'] ?? '').toString();
+        final cStatus =
+            (currentRide['rideStatus'] ?? currentRide['status'] ?? '')
+                .toString()
+                .toLowerCase();
         final isCancelled = await BookingService.isBookingCancelledAsync(cId);
-        if (!isCancelled && !cStatus.contains('cancel') && !cStatus.contains('complete')) {
+        if (!isCancelled &&
+            !cStatus.contains('cancel') &&
+            !cStatus.contains('complete')) {
           activeRide = currentRide;
         }
       }
@@ -152,7 +163,8 @@ class _HomeScreenState extends State<HomeScreen>
             final dateStr = b['createdAt']?.toString();
             if (dateStr != null && dateStr.isNotEmpty) {
               final parsed = DateTime.tryParse(dateStr);
-              if (parsed != null && DateTime.now().difference(parsed).inHours >= 2) {
+              if (parsed != null &&
+                  DateTime.now().difference(parsed).inHours >= 2) {
                 isRecent = false;
               }
             }
@@ -175,12 +187,19 @@ class _HomeScreenState extends State<HomeScreen>
         final isCancelled = await BookingService.isBookingCancelledAsync(bId);
 
         // Skip the currently active ride from the past history list
-        if (activeRide != null && (activeRide['bookingId'] == bId || activeRide['_id'] == bId)) {
+        if (activeRide != null &&
+            (activeRide['bookingId'] == bId || activeRide['_id'] == bId)) {
           continue;
         }
 
-        final from = b['pickupAddress'] ?? b['pickupLocation']?['address'] ?? b['from'] ?? 'Unknown';
-        final to = b['dropAddress'] ?? b['dropLocation']?['address'] ?? b['to'] ?? 'Unknown';
+        final from = b['pickupAddress'] ??
+            b['pickupLocation']?['address'] ??
+            b['from'] ??
+            'Unknown';
+        final to = b['dropAddress'] ??
+            b['dropLocation']?['address'] ??
+            b['to'] ??
+            'Unknown';
         final fare = b['fareAmount'] != null
             ? '₹${b['fareAmount']}'
             : (b['total']?.toString() ?? '');
@@ -619,7 +638,9 @@ class _HomeScreenState extends State<HomeScreen>
 
                     PrimaryButton(
                       label: 'Search Cars',
-                      onPressed: hasBothLocations ? () => _searchCars(closeSheet: true) : null,
+                      onPressed: hasBothLocations
+                          ? () => _searchCars(closeSheet: true)
+                          : null,
                     ),
                   ],
                 ),
@@ -824,7 +845,9 @@ class _HomeScreenState extends State<HomeScreen>
       title = 'Driver Arrived at Pickup';
       subtitle = 'Share your ride PIN with driver';
       icon = Icons.pin_drop_rounded;
-    } else if (status.contains('accepted') || status.contains('assigned') || status.contains('arriving')) {
+    } else if (status.contains('accepted') ||
+        status.contains('assigned') ||
+        status.contains('arriving')) {
       title = 'Driver En Route';
       subtitle = 'Driver assigned! Tap to view live tracking';
       icon = Icons.directions_car_rounded;
@@ -848,7 +871,8 @@ class _HomeScreenState extends State<HomeScreen>
             'booking': _activeBooking,
           }).then((_) => _fetchRecentBookings());
         } else {
-          Navigator.of(context).pushNamed('/active-ride', arguments: bId)
+          Navigator.of(context)
+              .pushNamed('/active-ride', arguments: bId)
               .then((_) => _fetchRecentBookings());
         }
       },
@@ -930,7 +954,8 @@ class _HomeScreenState extends State<HomeScreen>
                   const SizedBox(height: 2),
                   Text(
                     subtitle,
-                    style: AppTextStyles.caption.copyWith(color: colors.textSecondary),
+                    style: AppTextStyles.caption
+                        .copyWith(color: colors.textSecondary),
                   ),
                 ],
               ),
@@ -948,7 +973,8 @@ class _HomeScreenState extends State<HomeScreen>
                       color: Colors.black.withValues(alpha: 0.05),
                       shape: BoxShape.circle,
                     ),
-                    child: const Icon(Icons.close_rounded, size: 16, color: Colors.grey),
+                    child: const Icon(Icons.close_rounded,
+                        size: 16, color: Colors.grey),
                   ),
                 ),
                 // Cancel Ride
@@ -956,16 +982,19 @@ class _HomeScreenState extends State<HomeScreen>
                   onTap: () => _confirmCancelActiveRide(),
                   child: Container(
                     margin: const EdgeInsets.only(right: 8),
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                     decoration: BoxDecoration(
                       color: AppColors.error.withValues(alpha: 0.1),
                       borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: AppColors.error.withValues(alpha: 0.3)),
+                      border: Border.all(
+                          color: AppColors.error.withValues(alpha: 0.3)),
                     ),
                     child: const Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.cancel_outlined, size: 14, color: AppColors.error),
+                        Icon(Icons.cancel_outlined,
+                            size: 14, color: AppColors.error),
                         SizedBox(width: 4),
                         Text(
                           'Cancel',
@@ -998,7 +1027,8 @@ class _HomeScreenState extends State<HomeScreen>
 
   Future<void> _dismissActiveBanner() async {
     if (_activeBooking == null) return;
-    final bId = (_activeBooking!['bookingId'] ?? _activeBooking!['_id'] ?? '').toString();
+    final bId = (_activeBooking!['bookingId'] ?? _activeBooking!['_id'] ?? '')
+        .toString();
     if (bId.isNotEmpty) {
       await BookingService.markBookingCancelled(bId);
     }
@@ -1016,7 +1046,8 @@ class _HomeScreenState extends State<HomeScreen>
 
   Future<void> _confirmCancelActiveRide() async {
     if (_activeBooking == null) return;
-    final bId = (_activeBooking!['bookingId'] ?? _activeBooking!['_id'] ?? '').toString();
+    final bId = (_activeBooking!['bookingId'] ?? _activeBooking!['_id'] ?? '')
+        .toString();
     if (bId.isEmpty) return;
 
     final confirm = await showDialog<bool>(
@@ -1024,7 +1055,8 @@ class _HomeScreenState extends State<HomeScreen>
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: const Text('Cancel Active Ride?'),
-        content: const Text('Are you sure you want to cancel this active booking request?'),
+        content: const Text(
+            'Are you sure you want to cancel this active booking request?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
@@ -1044,7 +1076,8 @@ class _HomeScreenState extends State<HomeScreen>
 
     if (confirm == true && mounted) {
       try {
-        await BookingService.cancelBooking(bId, reason: 'Cancelled by customer from Home');
+        await BookingService.cancelBooking(bId,
+            reason: 'Cancelled by customer from Home');
         if (!mounted) return;
         setState(() => _activeBooking = null);
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1080,7 +1113,8 @@ class _HomeScreenState extends State<HomeScreen>
             children: [
               // Current Service Pill
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 decoration: BoxDecoration(
                   color: AppColors.primaryYellow.withValues(alpha: 0.15),
                   borderRadius: BorderRadius.circular(20),
@@ -1259,8 +1293,7 @@ class _HomeScreenState extends State<HomeScreen>
             onTap: () {
               Navigator.push(
                 context,
-                MaterialPageRoute(
-                    builder: (context) => TourPackagesScreen()),
+                MaterialPageRoute(builder: (context) => TourPackagesScreen()),
               );
             },
             child: Container(

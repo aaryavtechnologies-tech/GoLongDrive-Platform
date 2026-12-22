@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import '../../app/theme.dart';
+import '../../app/router.dart';
 import '../../core/config/env_config.dart';
 import '../../core/data/api_service.dart';
 import '../../core/data/auth_service.dart';
@@ -54,19 +55,54 @@ class _DashboardScreenState extends State<DashboardScreen>
   /// Booking IDs this driver has already declined — suppress re-broadcasts
   final Set<String> _declinedBookingIds = {};
 
+  Future<void> _openPushOffer(String bookingId) async {
+    try {
+      final response = await ApiService.get(
+        '/driver/bookings/rides/${Uri.encodeComponent(bookingId)}',
+      );
+      if (response.statusCode != 200) {
+        RidePush.instance.messenger.currentState?.showSnackBar(
+          const SnackBar(
+              content: Text('This ride request is no longer available.')),
+        );
+        return;
+      }
+      final body = jsonDecode(response.body);
+      final data = body is Map ? body['data'] : null;
+      final booking = data is Map ? data['booking'] : null;
+      if (booking is! Map) return;
+      appRouter.push('/rides/incoming', extra: {
+        'booking': Map<String, dynamic>.from(booking),
+      });
+    } catch (_) {
+      RidePush.instance.messenger.currentState?.showSnackBar(
+        const SnackBar(content: Text('Could not load this ride request.')),
+      );
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      RidePush.instance.bind(ApiService.baseUrl, AuthService.getAccessTokenForRequest, (event) {
-        if (!mounted) return;
-        if (event == 'offer') {
-          context.push('/rides/available');
+      RidePush.instance
+          .bind(ApiService.baseUrl, AuthService.getAccessTokenForRequest,
+              (event, bookingId) {
+        if (event == 'offer' && bookingId != null) {
+          _openPushOffer(bookingId);
+        } else if (event == 'offer') {
+          appRouter.push('/rides/available');
+        } else if (event == 'taken') {
+          RidePush.instance.messenger.currentState?.showSnackBar(
+            const SnackBar(
+                content: Text('Someone already accepted this ride.')),
+          );
         } else if (event == 'broadcast') {
-          context.push('/profile/notifications');
+          appRouter.push('/profile/notifications');
         } else {
-          context.go('/tabs?tab=${event == 'approved' || event == 'account' ? 3 : 1}&push=${DateTime.now().microsecondsSinceEpoch}');
+          appRouter.go(
+              '/tabs?tab=${event == 'approved' || event == 'account' ? 3 : 1}&push=${DateTime.now().microsecondsSinceEpoch}');
         }
       });
     });
@@ -160,23 +196,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     _cityRideRequestSub = SocketService.onCityRideRequest.listen((booking) {
       if (!mounted) return;
       _cityRidesService.ingestSocketRequest(booking, forceAccept: true);
-      final fare = booking['estimatedFare'] ?? booking['finalFare'] ?? '';
-      final pickup = booking['pickupAddress'] ?? 'Nearby pickup';
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          duration: const Duration(seconds: 6),
-          backgroundColor: AppColors.gold,
-          content: Text(
-            'New City Ride Request (₹$fare): $pickup',
-            style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
-          ),
-          action: SnackBarAction(
-            label: 'VIEW',
-            textColor: Colors.black,
-            onPressed: () => context.push('/city-rides'),
-          ),
-        ),
-      );
+      context.push('/rides/incoming', extra: {'booking': booking});
     });
   }
 
@@ -289,8 +309,7 @@ class _DashboardScreenState extends State<DashboardScreen>
             d['lifetime']?['ridesCount'] ?? _completedTrips,
           );
           _lifetimeEarnings = _readInt(
-            d['lifetime']?['netEarnings'] ??
-                d['lifetime']?['totalEarnings'],
+            d['lifetime']?['netEarnings'] ?? d['lifetime']?['totalEarnings'],
           );
           final recentTransactions = d['recentTransactions'];
           _recentTxns = recentTransactions is List ? recentTransactions : [];
@@ -327,7 +346,8 @@ class _DashboardScreenState extends State<DashboardScreen>
     if (val) {
       final accepted = await LocationDisclosureDialog.hasAcceptedDisclosure();
       if (!accepted && mounted) {
-        final agreed = await LocationDisclosureDialog.showProminentDisclosure(context);
+        final agreed =
+            await LocationDisclosureDialog.showProminentDisclosure(context);
         if (!agreed) return;
       }
     }
@@ -549,8 +569,10 @@ class _DashboardScreenState extends State<DashboardScreen>
                           _ongoingRide!['bookingType'] == 'local';
                       context.push(isCity ? '/city-rides' : '/rides/current');
                     } else {
-                      context.push('/rides/details',
-                          extra: {'rideId': _nextRide!['_id'], 'ride': _nextRide});
+                      context.push('/rides/details', extra: {
+                        'rideId': _nextRide!['_id'],
+                        'ride': _nextRide
+                      });
                     }
                   },
                   child: Container(
@@ -688,17 +710,21 @@ class _DashboardScreenState extends State<DashboardScreen>
 
               // --- Tour Packages ---
               InkWell(
-                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AvailableTourPackagesScreen())),
+                onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                        builder: (_) => const AvailableTourPackagesScreen())),
                 borderRadius: BorderRadius.circular(24),
                 child: Container(
                   width: double.infinity,
                   padding: const EdgeInsets.all(20),
                   decoration: BoxDecoration(
                     color: Theme.of(context).brightness == Brightness.dark
-                          ? AppColors.surfaceAlt
-                          : AppColors.surfaceAltLight,
+                        ? AppColors.surfaceAlt
+                        : AppColors.surfaceAltLight,
                     borderRadius: BorderRadius.circular(24),
-                    border: Border.all(color: AppColors.gold.withValues(alpha: 0.5)),
+                    border: Border.all(
+                        color: AppColors.gold.withValues(alpha: 0.5)),
                   ),
                   child: Row(
                     children: [
@@ -709,7 +735,8 @@ class _DashboardScreenState extends State<DashboardScreen>
                           color: AppColors.goldTint,
                           borderRadius: BorderRadius.circular(16),
                         ),
-                        child: const Icon(Icons.landscape_rounded, color: AppColors.gold, size: 28),
+                        child: const Icon(Icons.landscape_rounded,
+                            color: AppColors.gold, size: 28),
                       ),
                       const SizedBox(width: 16),
                       Expanded(
@@ -722,14 +749,15 @@ class _DashboardScreenState extends State<DashboardScreen>
                                     fontWeight: FontWeight.w900,
                                     color: AppColors.textPrimary)),
                             const SizedBox(height: 4),
-                            Text(
-                                'Multi-day outstation packages',
+                            Text('Multi-day outstation packages',
                                 style: TextStyle(
-                                    color: AppColors.textSecondary, fontSize: 13)),
+                                    color: AppColors.textSecondary,
+                                    fontSize: 13)),
                           ],
                         ),
                       ),
-                      const Icon(Icons.arrow_forward_rounded, color: AppColors.gold),
+                      const Icon(Icons.arrow_forward_rounded,
+                          color: AppColors.gold),
                     ],
                   ),
                 ),

@@ -83,6 +83,7 @@ const bookingSchema = new mongoose.Schema(
 
     // ── Lifecycle Tracking ────────────────────────────────────────────────────
     assignedAt: { type: Date },
+    offerExpiresAt: { type: Date },
     acceptedAt: { type: Date },
     arrivedAt: { type: Date },
     startedAt: { type: Date },

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 import '../config/env_config.dart';
@@ -16,7 +15,6 @@ import 'auth_service.dart';
 ///   SocketService.disconnect();   // call on logout / go-offline (optional)
 class SocketService {
   static io.Socket? _socket;
-  static final AudioPlayer _audioPlayer = AudioPlayer();
 
   // ── Streams ─────────────────────────────────────────────────────────────────
 
@@ -27,8 +25,8 @@ class SocketService {
       _rideRequestController.stream;
 
   /// Emits the booking Map when a new CITY ride request arrives (city:request event)
-  static final StreamController<Map<String, dynamic>> _cityRideRequestController =
-      StreamController.broadcast();
+  static final StreamController<Map<String, dynamic>>
+      _cityRideRequestController = StreamController.broadcast();
   static Stream<Map<String, dynamic>> get onCityRideRequest =>
       _cityRideRequestController.stream;
 
@@ -38,8 +36,8 @@ class SocketService {
   static Stream<String> get onRideTaken => _rideTakenController.stream;
 
   /// Emits when payment is received from the user
-  static final StreamController<Map<String, dynamic>> _paymentReceivedController =
-      StreamController.broadcast();
+  static final StreamController<Map<String, dynamic>>
+      _paymentReceivedController = StreamController.broadcast();
   static Stream<Map<String, dynamic>> get onPaymentReceived =>
       _paymentReceivedController.stream;
 
@@ -56,8 +54,8 @@ class SocketService {
       _rideCancelledController.stream;
 
   /// Emits when a customer selects a payment mode after a city ride ends.
-  static final StreamController<Map<String, dynamic>> _cityPaymentModeController =
-      StreamController.broadcast();
+  static final StreamController<Map<String, dynamic>>
+      _cityPaymentModeController = StreamController.broadcast();
   static Stream<Map<String, dynamic>> get onCityPaymentModeSelected =>
       _cityPaymentModeController.stream;
 
@@ -94,112 +92,110 @@ class SocketService {
       final driverId = await AuthService.getUserId();
       if (session != AuthService.session.value) return;
 
-    if (token == null || driverId == null) {
-      debugPrint('SocketService: No auth token or driverId — skipping init');
-      return;
-    }
-
-    _intentionalDisconnect = false;
-
-    _socket = io.io(
-      EnvConfig.socketUrl,
-      io.OptionBuilder()
-          .setTransports(['websocket'])
-          .enableForceNew()
-          .disableAutoConnect()
-          .setExtraHeaders({'Authorization': 'Bearer $token'})
-          .build(),
-    );
-
-    _socket!.connect();
-
-    // ── Connection events ──────────────────────────────────────────────────────
-
-    _socket!.onConnect((_) {
-      if (session != AuthService.session.value) return;
-      debugPrint('✅ SocketService connected: ${_socket!.id}');
-      _reconnectDelaySeconds = 2; // reset back-off on successful connect
-      // Register this driver so the server can target them
-      _socket!.emit('driver:join', {'driverId': driverId});
-    });
-
-    _socket!.onDisconnect((_) {
-      if (session != AuthService.session.value) return;
-      debugPrint('❌ SocketService disconnected');
-      if (!_intentionalDisconnect) _scheduleReconnect();
-    });
-
-    _socket!.onConnectError((err) {
-      if (session != AuthService.session.value) return;
-      debugPrint('⚠️  SocketService connect error: $err');
-      if (!_intentionalDisconnect) _scheduleReconnect();
-    });
-
-    // ── Ride events ────────────────────────────────────────────────────────────
-
-    /// New city ride request (city:request) — goes to CityRidesScreen directly
-    _socket!.on('city:request', (data) {
-      if (session != AuthService.session.value) return;
-      final booking = data is Map ? (data['booking'] ?? data) : null;
-      if (booking != null) {
-        _playRequestSound();
-        _cityRideRequestController.add(Map<String, dynamic>.from(booking));
+      if (token == null || driverId == null) {
+        debugPrint('SocketService: No auth token or driverId — skipping init');
+        return;
       }
-    });
 
-    /// New ride request broadcast — show IncomingRequestScreen + play sound
-    _socket!.on('ride:request', (data) {
-      if (session != AuthService.session.value) return;
-      final booking = data is Map ? (data['booking'] ?? data) : null;
-      if (booking != null) {
-        _playRequestSound();
-        _rideRequestController.add(Map<String, dynamic>.from(booking));
-      }
-    });
+      _intentionalDisconnect = false;
 
-    /// Another driver accepted the same ride — dismiss IncomingRequestScreen
-    _socket!.on('ride:request_taken', (data) {
-      if (session != AuthService.session.value) return;
-      final bookingId = data is Map ? data['bookingId']?.toString() : null;
-      if (bookingId != null) {
-        _rideTakenController.add(bookingId);
-      }
-    });
+      _socket = io.io(
+        EnvConfig.socketUrl,
+        io.OptionBuilder()
+            .setTransports(['websocket'])
+            .enableForceNew()
+            .disableAutoConnect()
+            .setExtraHeaders({'Authorization': 'Bearer $token'})
+            .build(),
+      );
 
-    _socket!.on('payment:received', (data) {
-      if (session != AuthService.session.value) return;
-      if (data is Map) {
-        _paymentReceivedController.add(Map<String, dynamic>.from(data));
-      }
-    });
+      _socket!.connect();
 
-    _socket!.on('ride:completed', (data) {
-      if (session != AuthService.session.value) return;
-      if (data is Map) {
-        _rideCompletedController.add(Map<String, dynamic>.from(data));
-      }
-    });
+      // ── Connection events ──────────────────────────────────────────────────────
 
-    _socket!.on('ride:cancelled', (data) {
-      if (session != AuthService.session.value) return;
-      if (data is Map) {
-        _rideCancelledController.add(Map<String, dynamic>.from(data));
-      }
-    });
+      _socket!.onConnect((_) {
+        if (session != AuthService.session.value) return;
+        debugPrint('✅ SocketService connected: ${_socket!.id}');
+        _reconnectDelaySeconds = 2; // reset back-off on successful connect
+        // Register this driver so the server can target them
+        _socket!.emit('driver:join', {'driverId': driverId});
+      });
 
-    _socket!.on('booking:cancelled', (data) {
-      if (session != AuthService.session.value) return;
-      if (data is Map) {
-        _rideCancelledController.add(Map<String, dynamic>.from(data));
-      }
-    });
+      _socket!.onDisconnect((_) {
+        if (session != AuthService.session.value) return;
+        debugPrint('❌ SocketService disconnected');
+        if (!_intentionalDisconnect) _scheduleReconnect();
+      });
 
-    _socket!.on('city:payment_mode_selected', (data) {
-      if (session != AuthService.session.value) return;
-      if (data is Map) {
-        _cityPaymentModeController.add(Map<String, dynamic>.from(data));
-      }
-    });
+      _socket!.onConnectError((err) {
+        if (session != AuthService.session.value) return;
+        debugPrint('⚠️  SocketService connect error: $err');
+        if (!_intentionalDisconnect) _scheduleReconnect();
+      });
+
+      // ── Ride events ────────────────────────────────────────────────────────────
+
+      /// New city ride request (city:request) — goes to CityRidesScreen directly
+      _socket!.on('city:request', (data) {
+        if (session != AuthService.session.value) return;
+        final booking = data is Map ? (data['booking'] ?? data) : null;
+        if (booking != null) {
+          _cityRideRequestController.add(Map<String, dynamic>.from(booking));
+        }
+      });
+
+      /// New ride request broadcast — show IncomingRequestScreen + play sound
+      _socket!.on('ride:request', (data) {
+        if (session != AuthService.session.value) return;
+        final booking = data is Map ? (data['booking'] ?? data) : null;
+        if (booking != null) {
+          _rideRequestController.add(Map<String, dynamic>.from(booking));
+        }
+      });
+
+      /// Another driver accepted the same ride — dismiss IncomingRequestScreen
+      _socket!.on('ride:request_taken', (data) {
+        if (session != AuthService.session.value) return;
+        final bookingId = data is Map ? data['bookingId']?.toString() : null;
+        if (bookingId != null) {
+          _rideTakenController.add(bookingId);
+        }
+      });
+
+      _socket!.on('payment:received', (data) {
+        if (session != AuthService.session.value) return;
+        if (data is Map) {
+          _paymentReceivedController.add(Map<String, dynamic>.from(data));
+        }
+      });
+
+      _socket!.on('ride:completed', (data) {
+        if (session != AuthService.session.value) return;
+        if (data is Map) {
+          _rideCompletedController.add(Map<String, dynamic>.from(data));
+        }
+      });
+
+      _socket!.on('ride:cancelled', (data) {
+        if (session != AuthService.session.value) return;
+        if (data is Map) {
+          _rideCancelledController.add(Map<String, dynamic>.from(data));
+        }
+      });
+
+      _socket!.on('booking:cancelled', (data) {
+        if (session != AuthService.session.value) return;
+        if (data is Map) {
+          _rideCancelledController.add(Map<String, dynamic>.from(data));
+        }
+      });
+
+      _socket!.on('city:payment_mode_selected', (data) {
+        if (session != AuthService.session.value) return;
+        if (data is Map) {
+          _cityPaymentModeController.add(Map<String, dynamic>.from(data));
+        }
+      });
     } finally {
       if (_initializingSession == session) _initializingSession = null;
     }
@@ -279,20 +275,11 @@ class SocketService {
   /// Exponential back-off reconnect (2s → 4s → 8s → max 30s)
   static void _scheduleReconnect() {
     _reconnectTimer?.cancel();
-    _reconnectTimer = Timer(Duration(seconds: _reconnectDelaySeconds), () async {
+    _reconnectTimer =
+        Timer(Duration(seconds: _reconnectDelaySeconds), () async {
       debugPrint('🔄 SocketService: reconnecting...');
       _reconnectDelaySeconds = (_reconnectDelaySeconds * 2).clamp(2, 30);
       _socket?.connect();
     });
-  }
-
-  /// Play the ride-request notification sound
-  static Future<void> _playRequestSound() async {
-    try {
-      await _audioPlayer.stop();
-      await _audioPlayer.play(AssetSource('sounds/ride_request.mp3'));
-    } catch (e) {
-      debugPrint('SocketService: audio play error: $e');
-    }
   }
 }

@@ -7,6 +7,7 @@ const { getIO, getDriverSocket, getCustomerSocket, emitCityRideRequest } = requi
 const logger = require('../utils/logger');
 
 const assignmentTimers = new Map();
+const OFFER_WINDOW_MS = 10000;
 
 
 // ── Vehicle Type Normalisation ────────────────────────────────────────────────
@@ -208,6 +209,8 @@ const notifyCustomerDriverAssigned = async (customerId, booking, driver) => {
  * @param {string} bookingIdStr - The booking's bookingId string
  */
 const notifyOtherDriversRideTaken = (driverIds, winnerDriverId, bookingIdStr) => {
+  const others = driverIds.filter(id => id.toString() !== winnerDriverId.toString());
+  if (others.length) pushRide('driver', others, 'taken', bookingIdStr);
   try {
     const io = getIO();
     driverIds.forEach((dId) => {
@@ -313,6 +316,7 @@ const broadcastRideRequest = async (bookingId) => {
     }
 
     booking.rideStatus = RIDE_STATUS.SEARCHING_DRIVER;
+    clearAssignmentTimer(booking._id);
     await booking.save();
 
     // Normalise vehicle type from booking to compare fairly
@@ -357,6 +361,9 @@ const broadcastRideRequest = async (bookingId) => {
       });
     }
 
+    booking.offerExpiresAt = new Date(Date.now() + OFFER_WINDOW_MS);
+    await booking.save();
+
     if (availableDrivers.length === 0) {
       await addTimelineEntry(booking._id, 'Broadcast Pending', 'System',
         `No online drivers found for vehicle type "${booking.vehicleType}" (normalised: "${normalised}").`);
@@ -367,7 +374,7 @@ const broadcastRideRequest = async (bookingId) => {
       pushRide('driver', availableDrivers.map(d => d._id), 'offer', booking.bookingId);
       const io = getIO();
       // Store which drivers received this broadcast so we can notify them when taken
-      const broadcastedDriverIds = [];
+      const broadcastedDriverIds = availableDrivers.map(driver => driver._id);
       const eventName = isCityRide ? 'city:request' : 'ride:request';
 
       availableDrivers.forEach((driver) => {
@@ -378,7 +385,6 @@ const broadcastRideRequest = async (bookingId) => {
           } else {
             io.to(socketId).emit('ride:request', { booking });
           }
-          broadcastedDriverIds.push(driver._id);
           logger.info(`📤  [${isCityRide ? 'City' : 'LongDist'}] ${eventName} → driver: ${driver.fullName} (${driver._id}) | booking: ${booking.bookingId}`);
         } else {
           logger.warn(`⚠️  Driver ${driver.fullName} (${driver._id}) is online but has no active socket`);
@@ -390,7 +396,7 @@ const broadcastRideRequest = async (bookingId) => {
       global._broadcastMap.set(booking._id.toString(), broadcastedDriverIds);
     }
 
-    // 1-Minute Timer — if no one accepts:
+    // Ten-second offer window. The final accept check uses offerExpiresAt.
     //  • For city rides: notify customer no driver accepted so they can pick another driver
     //  • For long-distance rides: fall back to random assignment as before
     const timer = setTimeout(async () => {
@@ -416,7 +422,7 @@ const broadcastRideRequest = async (bookingId) => {
           randomFallbackAssign(b._id);
         }
       }
-    }, 60000);
+    }, OFFER_WINDOW_MS);
 
     assignmentTimers.set(booking._id.toString(), timer);
 

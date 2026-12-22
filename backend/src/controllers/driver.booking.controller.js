@@ -31,6 +31,7 @@ const refreshAvailability = async driver => {
 const openOffer = driverId => ({
   driver: null,
   rideStatus: RIDE_STATUS.SEARCHING_DRIVER,
+  offerExpiresAt: { $gt: new Date() },
   rejectedDrivers: { $ne: driverId },
   targetDriver: { $in: [null, driverId] },
 });
@@ -96,6 +97,9 @@ const acceptRide = asyncHandler(async (req, res) => {
   if (mine && booking.rideStatus === RIDE_STATUS.DRIVER_ACCEPTED) return accepted(booking);
   if (!broadcast && !(mine && booking.rideStatus === RIDE_STATUS.DRIVER_ASSIGNED)) {
     throw ApiError.conflict('This ride is no longer available.');
+  }
+  if (broadcast && (!booking.offerExpiresAt || booking.offerExpiresAt <= new Date())) {
+    throw ApiError.conflict('This ride request has expired.');
   }
 
   const active = await Booking.exists({

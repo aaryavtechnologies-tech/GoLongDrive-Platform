@@ -17,7 +17,7 @@ const invoke = (handler, driverId = 'driver') => new Promise((resolve, reject) =
 });
 
 test('broadcast and assigned rides are claimed conditionally and retries succeed', async t => {
-  const ride = { _id: 'id', bookingId: 'CAB-1' };
+  const ride = { _id: 'id', bookingId: 'CAB-1', offerExpiresAt: new Date(Date.now() + 10000) };
   t.mock.method(Booking, 'findOne', async query => {
     assert.deepEqual(query, { bookingId: 'CAB-1' });
     return ride;
@@ -41,7 +41,7 @@ test('broadcast and assigned rides are claimed conditionally and retries succeed
 });
 
 test('rejects a lost race and an unfinished ride', async t => {
-  t.mock.method(Booking, 'findOne', async query => query.driver ? null : { _id: 'id', rideStatus: status.SEARCHING_DRIVER });
+  t.mock.method(Booking, 'findOne', async query => query.driver ? null : { _id: 'id', rideStatus: status.SEARCHING_DRIVER, offerExpiresAt: new Date(Date.now() + 10000) });
   let busy = true;
   t.mock.method(Booking, 'exists', async query => {
     assert.ok(query.rideStatus.$in.includes(status.AWAITING_PAYMENT));
@@ -53,6 +53,19 @@ test('rejects a lost race and an unfinished ride', async t => {
   assert.equal(claim.mock.callCount(), 0);
   busy = false;
   await assert.rejects(invoke(acceptRide), /no longer available/);
+});
+
+test('an expired broadcast cannot be accepted', async t => {
+  t.mock.method(Booking, 'findOne', async () => ({
+    _id: 'id',
+    rideStatus: status.SEARCHING_DRIVER,
+    offerExpiresAt: new Date(Date.now() - 1000),
+  }));
+  const claim = t.mock.method(Booking, 'findOneAndUpdate', async () => {
+    throw new Error('expired offer reached claim');
+  });
+  await assert.rejects(invoke(acceptRide), /expired/);
+  assert.equal(claim.mock.callCount(), 0);
 });
 
 test('dashboard handles an empty ledger and uses recorded net earnings and kilometres', async t => {

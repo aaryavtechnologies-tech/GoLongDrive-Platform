@@ -4,6 +4,7 @@ const PushDevice = require('../models/PushDevice.model');
 
 const messages = {
   offer: ['New ride request', 'Open GoLongDrive Driver to review the request.'],
+  taken: ['Ride no longer available', 'Someone already accepted this ride.'],
   assigned: ['Ride assigned', 'Open My Rides for the latest trip details.'],
   accepted: ['Driver accepted', 'Your driver has accepted the ride.'],
   arrived: ['Driver arrived', 'Your driver is at the pickup point.'],
@@ -19,7 +20,7 @@ const messages = {
 
 function payload(event, bookingId, notice) {
   const [title, body] = notice || messages[event];
-  const seconds = event === 'offer' ? 60 : event === 'tip' ? 7200 : 3600;
+  const seconds = event === 'offer' ? 10 : event === 'tip' ? 7200 : 3600;
   const tag = bookingId ? 'ride-' + bookingId : undefined;
   const isTip = event === 'tip';
   return {
@@ -27,8 +28,10 @@ function payload(event, bookingId, notice) {
     data: { event, ...(bookingId ? { bookingId: String(bookingId) } : {}) },
     android: {
       priority: isTip ? 'normal' : 'high', ttl: seconds * 1000,
-      notification: { channelId: isTip ? 'golongdrive_tips' : 'golongdrive_updates',
-        sound: 'default', visibility: 'private', tag: isTip ? 'customer-hourly-tip' : tag },
+      notification: { channelId: isTip ? 'golongdrive_tips' :
+        event === 'offer' ? 'golongdrive_ride_requests_v2' : 'golongdrive_updates',
+        sound: event === 'offer' ? 'ride_request' : 'default',
+        visibility: 'private', tag: isTip ? 'customer-hourly-tip' : tag },
     },
     apns: {
       headers: { 'apns-push-type': 'alert', 'apns-priority': '10',
