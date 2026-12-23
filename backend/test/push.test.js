@@ -64,7 +64,7 @@ test('device ownership follows authenticated login and stale logout cannot detac
 
 test('lock screen payload is a visible, short-lived alert without sensitive ride data', () => {
   const m = payload('offer', 'CAB-123');
-  assert.equal(m.android.ttl, 10000);
+  assert.equal(m.android.ttl, 600000);
   assert.equal(m.android.priority, 'high');
   assert.equal(m.android.notification.channelId,'golongdrive_ride_requests_v2');
   assert.equal(m.android.notification.sound,'ride_request');

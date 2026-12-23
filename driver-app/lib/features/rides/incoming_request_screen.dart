@@ -13,7 +13,7 @@ import '../../core/widgets/app_button.dart';
 /// this driver (both broadcast and fallback-assigned).
 ///
 /// Behaviour:
-///  • 10-second countdown from the server offer deadline.
+///  • Countdown from the server offer deadline.
 ///  • [ride:request_taken] socket event → shows "Another Driver Accepted" state.
 ///  • Sound is played when this screen opens (caller passes sound-already-played
 ///    flag if the dashboard already played it, but we play it here too for safety).
@@ -26,8 +26,8 @@ class IncomingRequestScreen extends StatefulWidget {
 
 class _IncomingRequestScreenState extends State<IncomingRequestScreen>
     with SingleTickerProviderStateMixin {
-  static const _requestTotalSeconds = 10;
-  int _requestSeconds = 10;
+  static const _requestTotalSeconds = 10 * 60;
+  int _requestSeconds = _requestTotalSeconds;
   late final AnimationController _timerController;
   final AudioPlayer _audioPlayer = AudioPlayer();
   bool _resolved = false;
@@ -89,8 +89,9 @@ class _IncomingRequestScreenState extends State<IncomingRequestScreen>
         vsync: this,
         duration: Duration(seconds: _requestSeconds),
       )..addStatusListener((status) {
-          if (status == AnimationStatus.completed)
+          if (status == AnimationStatus.completed) {
             _showMissed('Request Expired');
+          }
         });
       _timerController.forward();
     }
@@ -317,8 +318,8 @@ class _IncomingRequestScreenState extends State<IncomingRequestScreen>
                           alignment: Alignment.center,
                           children: [
                             SizedBox(
-                              width: 40,
-                              height: 40,
+                              width: 54,
+                              height: 54,
                               child: CircularProgressIndicator(
                                 value: 1 - _timerController.value,
                                 strokeWidth: 3,
@@ -330,10 +331,11 @@ class _IncomingRequestScreenState extends State<IncomingRequestScreen>
                                 ),
                               ),
                             ),
-                            Text('$remaining',
+                            Text(
+                                '${(remaining ~/ 60).toString().padLeft(2, '0')}:${(remaining % 60).toString().padLeft(2, '0')}',
                                 style: TextStyle(
                                     color: AppColors.textPrimary,
-                                    fontSize: 13,
+                                    fontSize: 11,
                                     fontWeight: FontWeight.w700)),
                           ],
                         );

@@ -40,6 +40,8 @@ class CityRideScreen extends StatefulWidget {
 }
 
 class _CityRideScreenState extends State<CityRideScreen> {
+  static const _offerExpiredMessage =
+      'No driver accepted this request. Try all nearby drivers or cancel and book again.';
   GoogleMapController? _mapController;
   late Razorpay _razorpay;
 
@@ -94,6 +96,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
   Timer? _ridePollTimer;
   StreamSubscription? _driverAssignedSub;
   StreamSubscription? _driverRejectedSub;
+  StreamSubscription? _noDriverSub;
   StreamSubscription? _driverArrivedSub;
   StreamSubscription? _rideStartedSub;
   StreamSubscription? _rideAwaitingPaymentSub;
@@ -143,6 +146,13 @@ class _CityRideScreenState extends State<CityRideScreen> {
             'Selected driver could not accept. Choose another driver or broadcast to all nearby drivers.';
       });
       _fetchNearbyDrivers();
+    });
+
+    _noDriverSub = UserSocketService.onNoDriver.listen((data) {
+      if (!mounted || !_matchesBooking(data) || _step != _CityStep.searching) {
+        return;
+      }
+      setState(() => _rejectedBannerMsg = _offerExpiredMessage);
     });
 
     _driverArrivedSub = UserSocketService.onDriverArrived.listen((data) {
@@ -293,6 +303,16 @@ class _CityRideScreenState extends State<CityRideScreen> {
 
     setState(() {
       _step = mapped;
+      if (mapped == _CityStep.searching) {
+        final expiresAt = DateTime.tryParse(
+          ride['offerExpiresAt']?.toString() ?? '',
+        );
+        if (expiresAt != null && !expiresAt.isAfter(DateTime.now())) {
+          _rejectedBannerMsg = _offerExpiredMessage;
+        } else if (_rejectedBannerMsg == _offerExpiredMessage) {
+          _rejectedBannerMsg = null;
+        }
+      }
     });
     _loadRoutePolyline();
   }
@@ -698,7 +718,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
 
   void _startRidePolling() {
     _stopRidePolling();
-    _ridePollTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+    _ridePollTimer = Timer.periodic(const Duration(seconds: 10), (_) {
       _syncRideFromBackend();
     });
   }
@@ -1080,6 +1100,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
     _stopRidePolling();
     _driverAssignedSub?.cancel();
     _driverRejectedSub?.cancel();
+    _noDriverSub?.cancel();
     _driverArrivedSub?.cancel();
     _rideStartedSub?.cancel();
     _rideAwaitingPaymentSub?.cancel();

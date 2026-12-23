@@ -20,7 +20,7 @@ const messages = {
 
 function payload(event, bookingId, notice) {
   const [title, body] = notice || messages[event];
-  const seconds = event === 'offer' ? 10 : event === 'tip' ? 7200 : 3600;
+  const seconds = event === 'offer' ? 600 : event === 'tip' ? 7200 : 3600;
   const tag = bookingId ? 'ride-' + bookingId : undefined;
   const isTip = event === 'tip';
   return {
@@ -44,10 +44,9 @@ function payload(event, bookingId, notice) {
 
 function messaging() {
   const projectId = process.env.FIREBASE_PROJECT_ID?.trim();
-  if (!projectId) return null;
   const name = 'golongdrive-push';
   const app = getApps().find(item => item.name === name) ||
-    initializeApp({ projectId, credential: applicationDefault() }, name);
+    initializeApp({ ...(projectId ? { projectId } : {}), credential: applicationDefault() }, name);
   return getMessaging(app);
 }
 

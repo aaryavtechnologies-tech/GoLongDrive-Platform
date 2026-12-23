@@ -7,7 +7,7 @@ const { getIO, getDriverSocket, getCustomerSocket, emitCityRideRequest } = requi
 const logger = require('../utils/logger');
 
 const assignmentTimers = new Map();
-const OFFER_WINDOW_MS = 10000;
+const OFFER_WINDOW_MS = 10 * 60 * 1000;
 
 
 // ── Vehicle Type Normalisation ────────────────────────────────────────────────
@@ -396,7 +396,7 @@ const broadcastRideRequest = async (bookingId) => {
       global._broadcastMap.set(booking._id.toString(), broadcastedDriverIds);
     }
 
-    // Ten-second offer window. The final accept check uses offerExpiresAt.
+    // Ten-minute offer window. The final accept check uses offerExpiresAt.
     //  • For city rides: notify customer no driver accepted so they can pick another driver
     //  • For long-distance rides: fall back to random assignment as before
     const timer = setTimeout(async () => {
@@ -404,7 +404,7 @@ const broadcastRideRequest = async (bookingId) => {
       const b = await Booking.findById(booking._id);
       if (b && b.rideStatus === RIDE_STATUS.SEARCHING_DRIVER) {
         if (isCityRide) {
-          await addTimelineEntry(b._id, 'City Ride Timeout', 'System', 'No driver accepted within 1 minute.');
+          await addTimelineEntry(b._id, 'City Ride Timeout', 'System', 'No driver accepted within 10 minutes.');
           if (b.customer) {
             pushRide('customer', b.customer, 'unavailable', b.bookingId);
             const custSocketId = getCustomerSocket(b.customer);
@@ -418,7 +418,7 @@ const broadcastRideRequest = async (bookingId) => {
             }
           }
         } else {
-          await addTimelineEntry(b._id, 'Broadcast Timeout', 'System', 'No driver accepted in 1 minute (or none available). Falling back to random assignment.');
+          await addTimelineEntry(b._id, 'Broadcast Timeout', 'System', 'No driver accepted in 10 minutes (or none available). Falling back to random assignment.');
           randomFallbackAssign(b._id);
         }
       }
