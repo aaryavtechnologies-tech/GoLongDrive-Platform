@@ -321,6 +321,13 @@ class CityRidesService {
     }
   }
 
+  void removeIncomingRequest(String bookingId) {
+    if (!_current || bookingId.isEmpty) return;
+    incomingRequests.value = incomingRequests.value
+        .where((ride) => ride.id != bookingId && ride.bookingId != bookingId)
+        .toList();
+  }
+
   Future<bool> acceptRequest(CityRideRequest request) async {
     if (!_current) return false;
     try {

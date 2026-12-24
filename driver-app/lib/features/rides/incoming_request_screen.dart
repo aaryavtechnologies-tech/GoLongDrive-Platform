@@ -33,6 +33,7 @@ class _IncomingRequestScreenState extends State<IncomingRequestScreen>
   bool _resolved = false;
   bool _loading = false;
   StreamSubscription? _rideTakenSub;
+  StreamSubscription? _rideCancelledSub;
   dynamic _booking;
 
   bool _showMissedState = false;
@@ -54,6 +55,13 @@ class _IncomingRequestScreenState extends State<IncomingRequestScreen>
         if (myBookingId == takenBookingId && mounted) {
           if (!_resolved) _showMissed('Someone already accepted this ride.');
         }
+      }
+    });
+    _rideCancelledSub = SocketService.onRideCancelled.listen((data) {
+      final cancelledId = (data['bookingId'] ?? data['_id'])?.toString();
+      final myBookingId = (_booking?['bookingId'] ?? _booking?['_id'])?.toString();
+      if (mounted && cancelledId != null && cancelledId == myBookingId) {
+        _showMissed('This ride was cancelled.');
       }
     });
   }
@@ -122,6 +130,7 @@ class _IncomingRequestScreenState extends State<IncomingRequestScreen>
   void dispose() {
     _timerController.dispose();
     _rideTakenSub?.cancel();
+    _rideCancelledSub?.cancel();
     _audioPlayer.dispose();
     super.dispose();
   }

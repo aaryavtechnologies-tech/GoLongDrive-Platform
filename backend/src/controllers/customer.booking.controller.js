@@ -298,8 +298,9 @@ const cancelBooking = asyncHandler(async (req, res) => {
       status: RIDE_STATUS.CANCELLED_BY_CUSTOMER,
     };
 
-    if (booking.driver) {
-      const driverId = (booking.driver._id || booking.driver).toString();
+    const notifiedDriver = booking.driver || booking.targetDriver;
+    if (notifiedDriver) {
+      const driverId = (notifiedDriver._id || notifiedDriver).toString();
       const driverSockId = getDriverSocket(driverId);
       if (driverSockId) {
         io.to(driverSockId).emit('ride:cancelled', cancelPayload);

@@ -28,6 +28,7 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
 
   StreamSubscription<Map<String, dynamic>>? _cityRideSocketSub;
   StreamSubscription<Map<String, dynamic>>? _cancelSub;
+  StreamSubscription<String>? _takenSub;
   StreamSubscription<Map<String, dynamic>>? _paymentSub;
   StreamSubscription<Map<String, dynamic>>? _completeSub;
   StreamSubscription<Map<String, dynamic>>? _paymentModeSub;
@@ -49,15 +50,28 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
       });
 
       _cancelSub = SocketService.onRideCancelled.listen((data) {
+        final incId = (data['bookingId'] ?? data['_id'])?.toString();
+        if (incId != null) _service.removeIncomingRequest(incId);
         final active = _service.activeRide.value;
         if (!mounted || active == null) return;
-        final incId = (data['bookingId'] ?? data['_id'])?.toString();
         if (incId == active.id || incId == active.bookingId) {
           _service.simulateRiderCancel(
             reason: data['reason']?.toString() ?? 'Passenger cancelled the ride.',
             fee: 0,
           );
         }
+      });
+
+      _takenSub = SocketService.onRideTaken.listen((bookingId) {
+        if (!mounted) return;
+        final offered = _service.incomingRequests.value.any(
+          (ride) => ride.id == bookingId || ride.bookingId == bookingId,
+        );
+        if (!offered) return;
+        _service.removeIncomingRequest(bookingId);
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Someone already accepted this ride.'),
+        ));
       });
 
       _paymentSub = SocketService.onPaymentReceived.listen((data) {
@@ -177,6 +191,7 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
     _service.activeRide.removeListener(_onActiveRideChanged);
     _cityRideSocketSub?.cancel();
     _cancelSub?.cancel();
+    _takenSub?.cancel();
     _paymentSub?.cancel();
     _completeSub?.cancel();
     _paymentModeSub?.cancel();
