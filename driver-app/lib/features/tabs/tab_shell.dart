@@ -1,5 +1,14 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:golongdrive_push/golongdrive_push.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../../app/router.dart';
 import '../../app/theme.dart';
+import '../../core/data/api_service.dart';
+import '../../core/data/auth_service.dart';
+import '../../core/data/socket_service.dart';
+import '../city_rides/city_rides_service.dart';
 import '../dashboard/dashboard_screen.dart';
 import '../rides/rides_screen.dart';
 import '../earnings/earnings_screen.dart';
@@ -22,8 +31,148 @@ class TabShell extends StatefulWidget {
   State<TabShell> createState() => _TabShellState();
 }
 
-class _TabShellState extends State<TabShell> {
+class _TabShellState extends State<TabShell> with WidgetsBindingObserver {
   late int _tabIndex = widget.initialTab;
+  StreamSubscription<Map<String, dynamic>>? _rideOffers;
+  StreamSubscription<Map<String, dynamic>>? _cityOffers;
+  StreamSubscription<String>? _takenOffers;
+  StreamSubscription<Map<String, dynamic>>? _cancelledOffers;
+  Timer? _offerCheck;
+  bool _checkingOffers = false;
+  bool _resumed = true;
+  bool _alertOpen = false;
+  final Set<String> _seenOffers = {};
+  final List<Map<String, dynamic>> _queuedOffers = [];
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _rideOffers = SocketService.onRideRequest.listen(_receiveOffer);
+    _cityOffers = SocketService.onCityRideRequest.listen(_receiveOffer);
+    _takenOffers = SocketService.onRideTaken.listen(_removeQueuedOffer);
+    _cancelledOffers = SocketService.onRideCancelled.listen((data) {
+      final id = (data['bookingId'] ?? data['_id'])?.toString();
+      if (id != null) _removeQueuedOffer(id);
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      RidePush.instance.bind(ApiService.baseUrl,
+          AuthService.getAccessTokenForRequest, _openPushEvent);
+      SocketService.init();
+      _checkForOffers();
+      _offerCheck = Timer.periodic(const Duration(seconds: 20), (_) {
+        if (_resumed) _checkForOffers();
+      });
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _resumed = state == AppLifecycleState.resumed;
+    if (_resumed) _checkForOffers();
+  }
+
+  void _openPushEvent(String event, String? bookingId) {
+    if (!mounted) return;
+    if (event == 'offer') {
+      if (bookingId != null) _loadOffer(bookingId);
+      return;
+    }
+    if (event == 'taken') {
+      if (bookingId != null) {
+        SocketService.notifyRideTaken(bookingId);
+      }
+      RidePush.instance.messenger.currentState?.showSnackBar(const SnackBar(
+        content: Text('Someone already accepted this ride.'),
+      ));
+    } else if (event == 'broadcast') {
+      appRouter.push('/profile/notifications');
+    } else {
+      appRouter.go(
+          '/tabs?tab=${event == 'approved' || event == 'account' ? 3 : 1}&push=${DateTime.now().microsecondsSinceEpoch}');
+    }
+  }
+
+  Future<void> _loadOffer(String bookingId) async {
+    try {
+      final response = await ApiService.get(
+        '/driver/bookings/rides/${Uri.encodeComponent(bookingId)}',
+      );
+      if (!mounted || response.statusCode != 200) return;
+      final data = jsonDecode(response.body)['data'];
+      final booking = data?['booking'];
+      if (booking is Map) _receiveOffer(Map<String, dynamic>.from(booking));
+    } catch (_) {}
+  }
+
+  void _receiveOffer(Map<String, dynamic> booking) {
+    if (!mounted) return;
+    final id = (booking['_id'] ?? booking['bookingId'])?.toString() ?? '';
+    if (id.isEmpty || !_seenOffers.add(id)) return;
+    final expiry = DateTime.tryParse(booking['offerExpiresAt']?.toString() ?? '');
+    if (expiry != null && !expiry.isAfter(DateTime.now())) return;
+    CityRidesService.instance.ingestSocketRequest(booking);
+    _queuedOffers.add(booking);
+    _showNextOffer();
+  }
+
+  void _removeQueuedOffer(String bookingId) {
+    _queuedOffers.removeWhere((booking) =>
+        booking['_id']?.toString() == bookingId ||
+        booking['bookingId']?.toString() == bookingId);
+    CityRidesService.instance.removeIncomingRequest(bookingId);
+  }
+
+  Future<void> _showNextOffer() async {
+    if (!mounted || _alertOpen || _queuedOffers.isEmpty) return;
+    _alertOpen = true;
+    final booking = _queuedOffers.removeAt(0);
+    HapticFeedback.mediumImpact();
+    try {
+      await appRouter.push<String>('/rides/incoming', extra: {'booking': booking});
+    } finally {
+      _alertOpen = false;
+      if (mounted) _showNextOffer();
+    }
+  }
+
+  Future<void> _checkForOffers() async {
+    if (!mounted || _checkingOffers || !_resumed) return;
+    _checkingOffers = true;
+    try {
+      final profile = await ApiService.get('/driver/profile');
+      if (!mounted || profile.statusCode != 200) return;
+      final profileData = jsonDecode(profile.body)['data'];
+      final driver = profileData['driver'] ?? profileData;
+      if (driver['onlineStatus'] != 'online' ||
+          driver['availabilityStatus'] != 'available') {
+        return;
+      }
+      final response = await ApiService.get('/driver/bookings/rides/available');
+      if (!mounted || response.statusCode != 200) return;
+      final rides = jsonDecode(response.body)['data']?['rides'];
+      if (rides is! List) return;
+      for (final ride in rides.reversed) {
+        if (ride is Map) _receiveOffer(Map<String, dynamic>.from(ride));
+      }
+    } catch (_) {
+      // The socket and FCM remain the primary alert paths while offline.
+    } finally {
+      _checkingOffers = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _rideOffers?.cancel();
+    _cityOffers?.cancel();
+    _takenOffers?.cancel();
+    _cancelledOffers?.cancel();
+    _offerCheck?.cancel();
+    super.dispose();
+  }
 
   static const _tabs = [
     (icon: Icons.home_outlined, activeIcon: Icons.home, label: 'Home'),

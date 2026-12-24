@@ -104,6 +104,10 @@ class RidePush with WidgetsBindingObserver {
 
   void _foreground(RemoteMessage message) {
     if (_access == null || message.notification == null) return;
+    if (message.data['event'] == 'offer' || message.data['event'] == 'taken') {
+      _opened(message);
+      return;
+    }
     final n = message.notification!;
     messenger.currentState?.showSnackBar(
       SnackBar(

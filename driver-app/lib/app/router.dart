@@ -72,8 +72,12 @@ final GoRouter appRouter = GoRouter(
     if (loggedIn &&
         !isPublicRoute &&
         location != '/driver-photo' &&
-        !AuthService.photoReady) return '/driver-photo';
-    if (!loggedIn && !isPublicRoute) return '/login';
+        !AuthService.photoReady) {
+      return '/driver-photo';
+    }
+    if (!loggedIn && !isPublicRoute) {
+      return '/login';
+    }
     if (loggedIn && (location == '/login' || location == '/onboarding')) {
       return '/tabs';
     }
@@ -178,7 +182,7 @@ final GoRouter appRouter = GoRouter(
     // extra: {'rideId': String} -- set by Dashboard's "New Ride" quick action.
     GoRoute(
         path: '/rides/incoming',
-        pageBuilder: (context, state) => CustomTransitionPage<void>(
+        pageBuilder: (context, state) => CustomTransitionPage<String>(
               key: state.pageKey,
               opaque: false,
               barrierDismissible: false,

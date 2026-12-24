@@ -7,7 +7,14 @@ const Payout = require('../src/models/Payout.model');
 const timeline = require('../src/models/BookingTimeline.model');
 const { acceptRide, getRideHistory, getCurrentRide, getAvailableRides, getRideDetails } = require('../src/controllers/driver.booking.controller');
 const { getDriverEarningsDashboard } = require('../src/controllers/earnings.controller');
-const { RIDE_STATUS: status } = require('../src/utils/constants');
+const { RIDE_STATUS: status, DRIVER_STATUS, ONLINE_STATUS, AVAILABILITY_STATUS } = require('../src/utils/constants');
+
+const eligibleDriver = () => ({
+  driverStatus: DRIVER_STATUS.APPROVED,
+  onlineStatus: ONLINE_STATUS.ONLINE,
+  availabilityStatus: AVAILABILITY_STATUS.AVAILABLE,
+  vehicle: { type: 'Sedan' },
+});
 
 const invoke = (handler, driverId = 'driver') => new Promise((resolve, reject) => {
   handler({ user: { _id: driverId }, params: { id: 'CAB-1' } }, {
@@ -17,12 +24,16 @@ const invoke = (handler, driverId = 'driver') => new Promise((resolve, reject) =
 });
 
 test('broadcast and assigned rides are claimed conditionally and retries succeed', async t => {
-  const ride = { _id: 'id', bookingId: 'CAB-1', offerExpiresAt: new Date(Date.now() + 10000) };
+  const ride = { _id: 'id', bookingId: 'CAB-1', vehicleType: 'Sedan', offerExpiresAt: new Date(Date.now() + 10000) };
   t.mock.method(Booking, 'findOne', async query => {
     assert.deepEqual(query, { bookingId: 'CAB-1' });
     return ride;
   });
   t.mock.method(Booking, 'exists', async () => null);
+  t.mock.method(Driver, 'findById', () => ({ select: async () => eligibleDriver() }));
+  t.mock.method(Booking, 'findById', () => ({
+    select() { return this; }, lean: async () => ({ offeredDrivers: [] }),
+  }));
   t.mock.method(Driver, 'findByIdAndUpdate', async () => {});
   t.mock.method(timeline, 'create', async () => {});
   const claim = t.mock.method(Booking, 'findOneAndUpdate', async (query, update) => {
@@ -41,7 +52,8 @@ test('broadcast and assigned rides are claimed conditionally and retries succeed
 });
 
 test('rejects a lost race and an unfinished ride', async t => {
-  t.mock.method(Booking, 'findOne', async query => query.driver ? null : { _id: 'id', rideStatus: status.SEARCHING_DRIVER, offerExpiresAt: new Date(Date.now() + 10000) });
+  t.mock.method(Booking, 'findOne', async query => query.driver ? null : { _id: 'id', vehicleType: 'Sedan', rideStatus: status.SEARCHING_DRIVER, offerExpiresAt: new Date(Date.now() + 10000) });
+  t.mock.method(Driver, 'findById', () => ({ select: async () => eligibleDriver() }));
   let busy = true;
   t.mock.method(Booking, 'exists', async query => {
     assert.ok(query.rideStatus.$in.includes(status.AWAITING_PAYMENT));
@@ -116,6 +128,18 @@ test('a busy driver is not offered a ride they cannot accept', async t => {
   assert.deepEqual(data, { rides: [], blockedByActiveRide: true });
 });
 
+test('offline drivers receive no available ride offers', async t => {
+  t.mock.method(Booking, 'exists', async () => null);
+  t.mock.method(Driver, 'findById', () => ({
+    select: async () => ({ ...eligibleDriver(), onlineStatus: ONLINE_STATUS.OFFLINE }),
+  }));
+  const query = t.mock.method(Booking, 'find', () => {
+    throw new Error('offline driver should not query offers');
+  });
+  assert.deepEqual((await invoke(getAvailableRides)).rides, []);
+  assert.equal(query.mock.callCount(), 0);
+});
+
 test('the requested unfinished trip is scoped to the signed-in driver', async t => {
   t.mock.method(Booking, 'findOne', query => {
     assert.equal(query.bookingId, 'CAB-2');
@@ -131,6 +155,7 @@ test('the requested unfinished trip is scoped to the signed-in driver', async t 
 
 test('one driver waiting for payment does not block a second driver', async t => {
   t.mock.method(Booking, 'exists', async query => query.driver === 'busy' ? { _id: 'open' } : null);
+  t.mock.method(Driver, 'findById', () => ({ select: async () => eligibleDriver() }));
   t.mock.method(Booking, 'find', query => {
     assert.equal(query.driver, null);
     assert.equal(query.rideStatus, status.SEARCHING_DRIVER);
@@ -139,11 +164,11 @@ test('one driver waiting for payment does not block a second driver', async t =>
     return {
       select() { return this; },
       sort() { return this; },
-      populate: async () => [{ bookingId: 'offer' }],
+      populate: async () => [{ bookingId: 'offer', vehicleType: 'Sedan' }],
     };
   });
   assert.equal((await invoke(getAvailableRides, 'busy')).blockedByActiveRide, true);
-  assert.deepEqual((await invoke(getAvailableRides, 'free')).rides, [{ bookingId: 'offer' }]);
+  assert.deepEqual((await invoke(getAvailableRides, 'free')).rides, [{ bookingId: 'offer', vehicleType: 'Sedan' }]);
 });
 
 test('driver details allow only own rides or eligible unassigned offers', async t => {

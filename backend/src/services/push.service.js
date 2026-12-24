@@ -89,9 +89,9 @@ async function dispatch(role, ids, event, bookingId, notice, provider = messagin
   }
 }
 
-function pushRide(role, ids, event, bookingId) {
+function pushRide(role, ids, event, bookingId, notice) {
   if (ids == null) return;
-  void dispatch(role, ids, event, bookingId);
+  void dispatch(role, ids, event, bookingId, notice);
 }
 
 function broadcast(role, title, body) {

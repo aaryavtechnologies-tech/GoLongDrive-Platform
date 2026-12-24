@@ -3,13 +3,13 @@ const { pushRide } = require('../services/push.service');
 
 const Booking = require('../models/Booking.model');
 const Driver = require('../models/Driver.model');
-const { addTimelineEntry, emitBookingEvent, handleDriverRejection, clearAssignmentTimer, notifyCustomerDriverAssigned, notifyOtherDriversRideTaken } = require('../services/booking.service');
+const { addTimelineEntry, emitBookingEvent, handleDriverRejection, clearAssignmentTimer, notifyCustomerDriverAssigned, notifyOtherDriversRideTaken, normaliseVehicleType } = require('../services/booking.service');
 const { generateEarningRecord } = require('../services/earning.service');
 const Payment = require('../models/Payment.model');
 const { sendSuccess } = require('../helpers/response.helper');
 const ApiError = require('../utils/ApiError');
 const asyncHandler = require('../utils/asyncHandler');
-const { RIDE_STATUS, ONLINE_STATUS, AVAILABILITY_STATUS } = require('../utils/constants');
+const { RIDE_STATUS, ONLINE_STATUS, AVAILABILITY_STATUS, DRIVER_STATUS } = require('../utils/constants');
 
 // Keep the rides that block acceptance visible in My Rides, including
 // trips waiting for payment after the driver's day has rolled over.
@@ -109,6 +109,20 @@ const acceptRide = asyncHandler(async (req, res) => {
   });
   if (active) throw ApiError.conflict('You already have an active ride. Open My Rides to finish it or check payment.');
 
+  if (broadcast) {
+    const driver = await Driver.findById(driverId)
+      .select('driverStatus onlineStatus availabilityStatus vehicle.type');
+    if (!driver || driver.driverStatus !== DRIVER_STATUS.APPROVED ||
+        driver.onlineStatus !== ONLINE_STATUS.ONLINE ||
+        driver.availabilityStatus !== AVAILABILITY_STATUS.AVAILABLE) {
+      throw ApiError.conflict('Go online and become available to accept a ride.');
+    }
+    if (!booking.targetDriver &&
+        normaliseVehicleType(driver.vehicle?.type) !== normaliseVehicleType(booking.vehicleType)) {
+      throw ApiError.conflict('This ride is for a different vehicle type.');
+    }
+  }
+
   const now = new Date();
   const changes = { driver: driverId, rideStatus: RIDE_STATUS.DRIVER_ACCEPTED, acceptedAt: now };
   if (broadcast) changes.assignedAt = now;
@@ -133,7 +147,12 @@ const acceptRide = asyncHandler(async (req, res) => {
   await Driver.findByIdAndUpdate(driverId, { availabilityStatus: AVAILABILITY_STATUS.BUSY });
   await addTimelineEntry(ride._id, 'Driver Accepted', driverId, broadcast ? 'Accepted broadcast ride' : 'Accepted assigned ride');
   const key = ride._id.toString();
-  const recipients = global._broadcastMap?.get(key);
+  let recipients = global._broadcastMap?.get(key);
+  if (!recipients?.length && broadcast) {
+    const stored = await Booking.findById(ride._id)
+      .select('+offeredDrivers').lean();
+    recipients = stored?.offeredDrivers;
+  }
   if (recipients?.length) notifyOtherDriversRideTaken(recipients, driverId, ride.bookingId);
   global._broadcastMap?.delete(key);
   pushRide('customer', ride.customer, 'accepted', ride.bookingId);
@@ -528,6 +547,13 @@ const getAvailableRides = asyncHandler(async (req, res) => {
       rides: [], blockedByActiveRide: true,
     });
   }
+  const driver = await Driver.findById(driverId)
+    .select('driverStatus onlineStatus availabilityStatus vehicle.type');
+  if (!driver || driver.driverStatus !== DRIVER_STATUS.APPROVED ||
+      driver.onlineStatus !== ONLINE_STATUS.ONLINE ||
+      driver.availabilityStatus !== AVAILABILITY_STATUS.AVAILABLE) {
+    return sendSuccess(res, 200, 'Go online to receive ride requests.', { rides: [] });
+  }
   // Available rides only from the last 24 hours so drivers get fresh daily requests
   const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
   const rides = await Booking.find({ 
@@ -538,7 +564,9 @@ const getAvailableRides = asyncHandler(async (req, res) => {
     .select('-rideOtp -rejectedDrivers')
     .sort({ createdAt: -1 })
     .populate('customer', 'fullName profileImage rating');
-  return sendSuccess(res, 200, 'Available rides fetched', { rides });
+  const eligible = rides.filter((ride) => ride.targetDriver ||
+    normaliseVehicleType(ride.vehicleType) === normaliseVehicleType(driver.vehicle?.type));
+  return sendSuccess(res, 200, 'Available rides fetched', { rides: eligible });
 });
 
 /**

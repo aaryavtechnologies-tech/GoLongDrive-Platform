@@ -1,4 +1,3 @@
-import 'package:golongdrive_push/golongdrive_push.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
@@ -6,7 +5,6 @@ import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import '../../app/theme.dart';
-import '../../app/router.dart';
 import '../../core/config/env_config.dart';
 import '../../core/data/api_service.dart';
 import '../../core/data/auth_service.dart';
@@ -48,64 +46,11 @@ class _DashboardScreenState extends State<DashboardScreen>
   dynamic _nextRide;
   List<dynamic> _recentTxns = [];
 
-  StreamSubscription<Map<String, dynamic>>? _rideRequestSub;
-  StreamSubscription<Map<String, dynamic>>? _cityRideRequestSub;
   Timer? _locationHeartbeatTimer;
-
-  /// Booking IDs this driver has already declined — suppress re-broadcasts
-  final Set<String> _declinedBookingIds = {};
-
-  Future<void> _openPushOffer(String bookingId) async {
-    try {
-      final response = await ApiService.get(
-        '/driver/bookings/rides/${Uri.encodeComponent(bookingId)}',
-      );
-      if (response.statusCode != 200) {
-        RidePush.instance.messenger.currentState?.showSnackBar(
-          const SnackBar(
-              content: Text('This ride request is no longer available.')),
-        );
-        return;
-      }
-      final body = jsonDecode(response.body);
-      final data = body is Map ? body['data'] : null;
-      final booking = data is Map ? data['booking'] : null;
-      if (booking is! Map) return;
-      appRouter.push('/rides/incoming', extra: {
-        'booking': Map<String, dynamic>.from(booking),
-      });
-    } catch (_) {
-      RidePush.instance.messenger.currentState?.showSnackBar(
-        const SnackBar(content: Text('Could not load this ride request.')),
-      );
-    }
-  }
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      RidePush.instance
-          .bind(ApiService.baseUrl, AuthService.getAccessTokenForRequest,
-              (event, bookingId) {
-        if (event == 'offer' && bookingId != null) {
-          _openPushOffer(bookingId);
-        } else if (event == 'offer') {
-          appRouter.push('/rides/available');
-        } else if (event == 'taken') {
-          RidePush.instance.messenger.currentState?.showSnackBar(
-            const SnackBar(
-                content: Text('Someone already accepted this ride.')),
-          );
-        } else if (event == 'broadcast') {
-          appRouter.push('/profile/notifications');
-        } else {
-          appRouter.go(
-              '/tabs?tab=${event == 'approved' || event == 'account' ? 3 : 1}&push=${DateTime.now().microsecondsSinceEpoch}');
-        }
-      });
-    });
     _cityRideAlertController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 620),
@@ -126,7 +71,6 @@ class _DashboardScreenState extends State<DashboardScreen>
     });
     ThemeService.instance.themeMode.addListener(_onThemeUpdated);
     _fetchData();
-    _initSocket();
   }
 
   void _onThemeUpdated() {
@@ -161,44 +105,6 @@ class _DashboardScreenState extends State<DashboardScreen>
     return int.tryParse(value?.toString() ?? '') ?? 0;
   }
 
-  /// Initialise socket and listen for incoming ride requests.
-  Future<void> _initSocket() async {
-    await SocketService.init();
-    if (!mounted) return;
-    _rideRequestSub = SocketService.onRideRequest.listen((booking) {
-      if (!mounted) return;
-
-      if (_cityRidesService.ingestSocketRequest(booking)) {
-        return;
-      }
-
-      // Get the booking ID to check against declined set
-      final bookingId =
-          (booking['_id'] ?? booking['bookingId'])?.toString() ?? '';
-
-      // Suppress re-broadcasts for rides this driver already declined
-      if (bookingId.isNotEmpty && _declinedBookingIds.contains(bookingId)) {
-        debugPrint(
-            'Dashboard: suppressing re-broadcast for declined booking $bookingId');
-        return;
-      }
-
-      // Navigate to IncomingRequestScreen; capture returned declined ID
-      context.push<String>('/rides/incoming', extra: {'booking': booking}).then(
-          (declinedId) {
-        if (mounted && declinedId != null && declinedId.isNotEmpty) {
-          setState(() => _declinedBookingIds.add(declinedId));
-          debugPrint('Dashboard: added $declinedId to declined set');
-        }
-      });
-    });
-
-    _cityRideRequestSub = SocketService.onCityRideRequest.listen((booking) {
-      if (!mounted) return;
-      _cityRidesService.ingestSocketRequest(booking, forceAccept: true);
-      context.push('/rides/incoming', extra: {'booking': booking});
-    });
-  }
 
   void _syncIdleLocationHeartbeat() {
     _locationHeartbeatTimer?.cancel();
@@ -247,8 +153,6 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   @override
   void dispose() {
-    _rideRequestSub?.cancel();
-    _cityRideRequestSub?.cancel();
     _locationHeartbeatTimer?.cancel();
     _cityRidesService.incomingRequests
         .removeListener(_onCityRideRequestsChanged);

@@ -35,6 +35,11 @@ class SocketService {
       StreamController.broadcast();
   static Stream<String> get onRideTaken => _rideTakenController.stream;
 
+  /// FCM can deliver a taken event when the socket is disconnected.
+  static void notifyRideTaken(String bookingId) {
+    _rideTakenController.add(bookingId);
+  }
+
   /// Emits when payment is received from the user
   static final StreamController<Map<String, dynamic>>
       _paymentReceivedController = StreamController.broadcast();

@@ -362,6 +362,7 @@ const broadcastRideRequest = async (bookingId) => {
     }
 
     booking.offerExpiresAt = new Date(Date.now() + OFFER_WINDOW_MS);
+    booking.offeredDrivers = availableDrivers.map((driver) => driver._id);
     await booking.save();
 
     if (availableDrivers.length === 0) {
@@ -371,7 +372,16 @@ const broadcastRideRequest = async (bookingId) => {
       await addTimelineEntry(booking._id, 'Ride Broadcasted', 'System',
         `Sent ride request to ${availableDrivers.length} online driver(s) for type "${normalised}"`);
       
-      pushRide('driver', availableDrivers.map(d => d._id), 'offer', booking.bookingId);
+      const fare = Number(booking.finalFare ?? booking.estimatedFare);
+      const distance = Number(booking.estimatedDistance);
+      const pickup = String(booking.pickupAddress || 'Pickup').split(',')[0].slice(0, 32);
+      const drop = String(booking.dropAddress || 'Drop-off').split(',')[0].slice(0, 32);
+      const title = Number.isFinite(fare) && fare > 0
+        ? `New ride request · ₹${Math.round(fare)}` : 'New ride request';
+      const trip = Number.isFinite(distance) && distance > 0
+        ? `${distance.toFixed(1)} km · ` : '';
+      pushRide('driver', availableDrivers.map(d => d._id), 'offer', booking.bookingId,
+        [title, `${trip}${pickup} → ${drop}. Tap to accept.`]);
       const io = getIO();
       // Store which drivers received this broadcast so we can notify them when taken
       const broadcastedDriverIds = availableDrivers.map(driver => driver._id);

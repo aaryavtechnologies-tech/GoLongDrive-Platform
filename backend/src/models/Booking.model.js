@@ -114,6 +114,11 @@ const bookingSchema = new mongoose.Schema(
       ref: 'Driver',
       default: null,
     },
+    offeredDrivers: {
+      type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Driver' }],
+      select: false,
+      default: [],
+    },
     rejectedDrivers: [
       {
         type: mongoose.Schema.Types.ObjectId,
