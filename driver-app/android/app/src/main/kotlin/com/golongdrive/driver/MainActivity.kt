@@ -103,6 +103,8 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun routeFrom(intent: Intent?): String? = when {
+        !intent?.getStringExtra("openCityRide").isNullOrBlank() ->
+            "city:${intent?.getStringExtra("openCityRide")}"
         intent?.getBooleanExtra("openActiveRide", false) == true -> "active"
         intent?.getStringExtra("openOffer") != null -> "offer:${intent.getStringExtra("openOffer")}"
         else -> null

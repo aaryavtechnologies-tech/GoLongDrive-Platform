@@ -1,6 +1,8 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/services.dart';
 import '../../app/router.dart';
+import '../../features/city_rides/city_rides_service.dart';
 import 'api_service.dart';
 
 /// Small bridge to the Android online service and system overlay.
@@ -22,15 +24,37 @@ class RideOverlayBridge {
 
   static void _openRoute(String? route) {
     if (route == 'active') appRouter.go('/rides/current');
+    if (route?.startsWith('city:') == true) {
+      _openCityRide(route!.substring('city:'.length));
+    }
     if (route?.startsWith('offer:') == true) {
       appRouter.go('/rides/available');
     }
   }
 
+  static Future<void> _openCityRide(String bookingId) async {
+    if (bookingId.isNotEmpty) {
+      try {
+        final response = await ApiService.get(
+          '/driver/bookings/rides/${Uri.encodeComponent(bookingId)}',
+        );
+        if (response.statusCode == 200) {
+          final booking = jsonDecode(response.body)['data']?['booking'];
+          if (booking is Map<String, dynamic>) {
+            CityRidesService.instance.selectActiveRide(booking);
+          }
+        }
+      } catch (_) {
+        // The City Ride screen will refresh the active ride from the backend.
+      }
+    }
+    appRouter.go('/city-rides');
+  }
+
   static Future<void> setOnline(bool online) async {
     if (!Platform.isAndroid) return;
-    await _channel.invokeMethod('setOnline',
-        {'online': online, 'api': ApiService.baseUrl});
+    await _channel.invokeMethod(
+        'setOnline', {'online': online, 'api': ApiService.baseUrl});
   }
 
   static Future<void> setTokens({String? access, String? refresh}) async {

@@ -86,6 +86,7 @@ class RideAlertService : Service() {
     private val seen = mutableSetOf<String>()
     private var current: String? = null
     private var currentMongoId: String? = null
+    private var currentIsCityRide = false
     private var overlay: View? = null
     private var sound: MediaPlayer? = null
     private var vibrator: Vibrator? = null
@@ -266,6 +267,9 @@ class RideAlertService : Service() {
                     return@post
                 }
                 currentMongoId = booking.optString("_id")
+                currentIsCityRide = booking.optString("tripType").equals("City Ride", true) ||
+                    booking.optBoolean("isShortRide") ||
+                    booking.optString("bookingType").equals("city_ride", true)
                 if (Settings.canDrawOverlays(this)) showOverlay(booking)
                 else { fallback(this, id); hideAndNext() }
             }
@@ -496,6 +500,7 @@ class RideAlertService : Service() {
         stopAlert()
         val id = current
         val mongo = currentMongoId
+        val isCityRide = currentIsCityRide
         worker.execute {
             val result = request("POST", "/driver/bookings/rides/$mongo/accept")
             main.post {
@@ -505,7 +510,8 @@ class RideAlertService : Service() {
                     startActivity(Intent(this, MainActivity::class.java).apply {
                         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or
                             Intent.FLAG_ACTIVITY_SINGLE_TOP
-                        putExtra("openActiveRide", true)
+                        if (isCityRide) putExtra("openCityRide", mongo)
+                        else putExtra("openActiveRide", true)
                     })
                 } else {
                     val reason = result.second?.optString("message")?.takeIf { it.isNotBlank() }
@@ -542,7 +548,8 @@ class RideAlertService : Service() {
         closeLater?.let { main.removeCallbacks(it) }; closeLater = null
         overlay?.let { try { (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(it) }
             catch (_: Exception) {} }
-        overlay = null; current = null; currentMongoId = null; accepting = false
+        overlay = null; current = null; currentMongoId = null; currentIsCityRide = false
+        accepting = false
         timer = null; progress = null; message = null; acceptButton = null; dismissButton = null
         showNext()
     }
