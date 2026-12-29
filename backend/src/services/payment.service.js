@@ -53,6 +53,10 @@ const getRazorpayCredentials = async () => {
 const gatewayAdapter = {
   createOrder: async (amount, currency = 'INR', receiptId) => {
     const { keyId, keySecret, isReal } = await getRazorpayCredentials();
+    const liveMode = keyId?.startsWith('rzp_live_') || process.env.NODE_ENV === 'production';
+    if (liveMode && !isReal) {
+      throw new Error('Razorpay live credentials are not configured');
+    }
 
     if (isReal) {
       try {
@@ -85,7 +89,7 @@ const gatewayAdapter = {
         };
       } catch (err) {
         console.error('Razorpay live order creation failed:', err.response?.data || err.message);
-        // Fallback to stub so app is not stuck if Razorpay API has network issues
+        if (liveMode) throw new Error('Razorpay order creation failed');
       }
     }
 
@@ -101,9 +105,14 @@ const gatewayAdapter = {
   },
 
   verifyPayment: async (orderId, paymentId, signature) => {
-    const { keySecret, isReal } = await getRazorpayCredentials();
+    const { keyId, keySecret, isReal } = await getRazorpayCredentials();
+    const liveMode = keyId?.startsWith('rzp_live_') || process.env.NODE_ENV === 'production';
+    if (liveMode && (!isReal || !/^order_[A-Za-z0-9]+$/.test(orderId || '') ||
+        !/^pay_[A-Za-z0-9]+$/.test(paymentId || '') ||
+        !/^[a-f0-9]{64}$/i.test(signature || ''))) return false;
 
-    if (isReal && signature && signature !== 'sig_test_valid' && !signature.startsWith('sig_verified')) {
+    if (isReal && signature && (liveMode ||
+        signature !== 'sig_test_valid' && !signature.startsWith('sig_verified'))) {
       try {
         const textToSign = `${orderId}|${paymentId}`;
         const expectedSignature = crypto
@@ -163,6 +172,14 @@ const verifyPaymentTransaction = async (paymentId, gatewayOrderId, gatewayPaymen
   const payment = await Payment.findOne({ paymentId });
   if (!payment) throw new Error('Payment record not found');
   if (payment.paymentStatus !== PAYMENT_STATUS.PENDING) throw new Error('Payment already processed');
+
+  const { keyId } = await getRazorpayCredentials();
+  if (keyId?.startsWith('rzp_live_') || process.env.NODE_ENV === 'production') {
+    if (!payment.gatewayResponse?.isRealGateway ||
+        payment.gatewayResponse?.orderId !== gatewayOrderId) {
+      throw new Error('Payment order does not match the recorded Razorpay order');
+    }
+  }
 
   const isValid = await gatewayAdapter.verifyPayment(gatewayOrderId, gatewayPaymentId, gatewaySignature);
   if (!isValid) {

@@ -1982,12 +1982,15 @@ class _OnlinePaymentCheckoutSheetState extends State<_OnlinePaymentCheckoutSheet
           (rzpKey.startsWith('rzp_test_') || rzpKey.startsWith('rzp_live_'));
 
       if (isRealRzpKey) {
+        if (orderId == null || !orderId.startsWith('order_')) {
+          throw StateError('Payment order unavailable. Please try again.');
+        }
         final options = {
           'key': rzpKey,
           'amount': (widget.fare * 100).toInt(),
           'name': 'GoLongDrive',
           'description': 'Trip Payment - ${widget.bookingId}',
-          if (orderId != null && orderId.isNotEmpty) 'order_id': orderId,
+          'order_id': orderId,
           'prefill': {
             'contact': contactPhone,
             'email': contactEmail,

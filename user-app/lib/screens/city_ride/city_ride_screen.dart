@@ -1130,14 +1130,16 @@ class _CityRideScreenState extends State<CityRideScreen> {
           .toInt();
 
       if (isRealKey) {
+        if (_razorpayOrderId == null ||
+            !_razorpayOrderId!.startsWith('order_')) {
+          throw StateError('Payment order unavailable. Please try again.');
+        }
         _razorpay.open({
           'key': rzpKey,
           'amount': fare * 100,
           'name': 'GoLongDrive City Ride',
           'description': 'City Ride Payment - $_activeBookingId',
-          if (_razorpayOrderId != null &&
-              _razorpayOrderId!.startsWith('order_'))
-            'order_id': _razorpayOrderId,
+          'order_id': _razorpayOrderId,
           'prefill': {
             'contact': userProfile?['phoneNumber'] ?? '9876543210',
             'email': userProfile?['email'] ?? 'customer@golongdrive.online',
