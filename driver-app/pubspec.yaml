@@ -1,7 +1,7 @@
 name: golongdrive
 description: GoLongDrive Driver App - Flutter UI recreation
 publish_to: 'none'
-version: 1.0.2+6
+version: 1.0.2+7
 
 environment:
   sdk: '>=3.5.0 <4.0.0'
@@ -33,12 +33,12 @@ dependencies:
   image: ^4.13.1
   golongdrive_push:
     path: ../packages/golongdrive_push
+  flutter_native_splash: ^2.4.1
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^4.0.0
   flutter_launcher_icons: ^0.13.1
-  flutter_native_splash: ^2.4.1
 
 flutter:
   uses-material-design: true

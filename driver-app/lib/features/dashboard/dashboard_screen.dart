@@ -9,6 +9,7 @@ import '../../core/config/env_config.dart';
 import '../../core/data/api_service.dart';
 import '../../core/data/auth_service.dart';
 import '../../core/data/socket_service.dart';
+import '../../core/data/ride_overlay_bridge.dart';
 import '../../core/widgets/error_state.dart';
 import '../../core/widgets/card_decoration.dart';
 import '../../core/widgets/skeleton_loader.dart';
@@ -86,7 +87,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       _knownCityRideIds = ids;
       _cityRideRequestCount = requests.length;
     });
-    if (hasNewRequest) {
+    if (hasNewRequest && _online) {
       _cityRideAlertController.forward(from: 0);
       HapticFeedback.mediumImpact();
     }
@@ -257,6 +258,9 @@ class _DashboardScreenState extends State<DashboardScreen>
     }
     final original = _online;
     setState(() => _online = val);
+    if (!val) {
+      try { await RideOverlayBridge.setOnline(false); } catch (_) {}
+    }
     try {
       final res = await ApiService.patch('/driver/bookings/status',
           body: {'onlineStatus': val ? 'online' : 'offline'});
@@ -264,12 +268,69 @@ class _DashboardScreenState extends State<DashboardScreen>
       _syncIdleLocationHeartbeat();
     } catch (e) {
       setState(() => _online = original);
+      if (original) {
+        try { await RideOverlayBridge.setOnline(true); } catch (_) {}
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Failed to update status')),
         );
       }
+      return;
     }
+    try {
+      if (val) await AuthService.syncNativeTokens();
+      await RideOverlayBridge.setOnline(val);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Ride alerts could not start. Check phone settings.'),
+        ));
+      }
+    }
+    if (val && mounted) await _showAlertPermissions();
+  }
+
+  Future<void> _showAlertPermissions() async {
+    final status = await RideOverlayBridge.permissions();
+    if (!mounted || status.isEmpty || status.values.every((ok) => ok)) return;
+    const details = <String, (String, String)>{
+      'overlay': ('Display over other apps',
+          'Allow ride requests to appear over the home screen and other apps.'),
+      'notifications': ('Notifications',
+          'Keep the online service visible and receive a notification if the popup is unavailable.'),
+      'location': ('Location',
+          'Allow location so nearby ride matching and pickup navigation work.'),
+      'battery': ('Battery settings',
+          'Allow the driver service to keep running while the app is closed.'),
+    };
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text('Set up ride alerts', style: AppText.cardHeadline),
+            const SizedBox(height: 12),
+            for (final entry in details.entries)
+              if (status[entry.key] == false)
+                ListTile(
+                  title: Text(entry.value.$1),
+                  subtitle: Text(entry.value.$2),
+                  trailing: TextButton(
+                    onPressed: () => RideOverlayBridge.openSetting(entry.key),
+                    child: const Text('Open settings'),
+                  ),
+                ),
+            TextButton(
+              onPressed: () => Navigator.pop(sheetContext),
+              child: const Text('Done'),
+            ),
+          ]),
+        ),
+      ),
+    );
   }
 
   Future<void> _onRefresh() async {

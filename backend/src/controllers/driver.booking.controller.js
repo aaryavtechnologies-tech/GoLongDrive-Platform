@@ -143,18 +143,25 @@ const acceptRide = asyncHandler(async (req, res) => {
     throw ApiError.conflict('This ride is no longer available.');
   }
 
-  clearAssignmentTimer(ride._id);
-  await Driver.findByIdAndUpdate(driverId, { availabilityStatus: AVAILABILITY_STATUS.BUSY });
-  await addTimelineEntry(ride._id, 'Driver Accepted', driverId, broadcast ? 'Accepted broadcast ride' : 'Accepted assigned ride');
+  // The conditional claim above is the point at which all competing offers
+  // become invalid. Notify them before slower timeline and customer work.
   const key = ride._id.toString();
   let recipients = global._broadcastMap?.get(key);
   if (!recipients?.length && broadcast) {
-    const stored = await Booking.findById(ride._id)
-      .select('+offeredDrivers').lean();
-    recipients = stored?.offeredDrivers;
+    try {
+      const stored = await Booking.findById(ride._id)
+        .select('+offeredDrivers').lean();
+      recipients = stored?.offeredDrivers;
+    } catch (error) {
+      console.warn('Could not load ride alert recipients:', error.message);
+    }
   }
   if (recipients?.length) notifyOtherDriversRideTaken(recipients, driverId, ride.bookingId);
   global._broadcastMap?.delete(key);
+
+  clearAssignmentTimer(ride._id);
+  await Driver.findByIdAndUpdate(driverId, { availabilityStatus: AVAILABILITY_STATUS.BUSY });
+  await addTimelineEntry(ride._id, 'Driver Accepted', driverId, broadcast ? 'Accepted broadcast ride' : 'Accepted assigned ride');
   pushRide('customer', ride.customer, 'accepted', ride.bookingId);
   if (ride.customer) await notifyCustomerDriverAssigned(ride.customer, ride, req.user);
   return accepted(ride);

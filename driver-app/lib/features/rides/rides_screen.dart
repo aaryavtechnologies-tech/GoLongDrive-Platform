@@ -1,8 +1,10 @@
 import 'dart:convert';
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import '../../app/theme.dart';
 import '../../core/data/api_service.dart';
+import '../../core/data/socket_service.dart';
 import '../city_rides/city_ride_model.dart';
 import '../city_rides/city_rides_service.dart';
 
@@ -23,7 +25,7 @@ class RidesScreen extends StatefulWidget {
   State<RidesScreen> createState() => _RidesScreenState();
 }
 
-class _RidesScreenState extends State<RidesScreen> {
+class _RidesScreenState extends State<RidesScreen> with WidgetsBindingObserver {
   final CityRidesService _cityRidesService = CityRidesService.instance;
   String? _filter; // null means 'All'
   bool _loading = true;
@@ -32,12 +34,20 @@ class _RidesScreenState extends State<RidesScreen> {
   String _errorMsg = '';
   List<dynamic> _allRides = [];
   List<dynamic> _offers = [];
+  StreamSubscription<String>? _takenSubscription;
+  StreamSubscription<Map<String, dynamic>>? _cancelledSubscription;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     ThemeService.instance.themeMode.addListener(_onThemeUpdated);
     _cityRidesService.initialize();
+    _takenSubscription = SocketService.onRideTaken.listen(_removeOffer);
+    _cancelledSubscription = SocketService.onRideCancelled.listen((event) {
+      final id = (event['bookingId'] ?? event['_id'])?.toString();
+      if (id != null) _removeOffer(id);
+    });
     _fetchData();
   }
 
@@ -47,8 +57,22 @@ class _RidesScreenState extends State<RidesScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _takenSubscription?.cancel();
+    _cancelledSubscription?.cancel();
     ThemeService.instance.themeMode.removeListener(_onThemeUpdated);
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _fetchData();
+  }
+
+  void _removeOffer(String id) {
+    if (!mounted) return;
+    setState(() => _offers.removeWhere((ride) =>
+        ride['bookingId']?.toString() == id || ride['_id']?.toString() == id));
   }
 
   Future<void> _fetchData() async {

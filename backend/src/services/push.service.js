@@ -18,26 +18,30 @@ const messages = {
   account: ['Driver account updated', 'Open your profile to review your status.'],
 };
 
-function payload(event, bookingId, notice) {
+function payload(event, bookingId, notice, role) {
   const [title, body] = notice || messages[event];
   const seconds = event === 'offer' ? 600 : event === 'tip' ? 7200 : 3600;
   const tag = bookingId ? 'ride-' + bookingId : undefined;
   const isTip = event === 'tip';
+  // Driver ride events are handled by the native Android receiver. A visible
+  // FCM notification here would sound even when the phone is locked.
+  const nativeDriverEvent = role === 'driver' && ['offer', 'taken', 'cancelled'].includes(event);
   return {
-    notification: { title, body },
+    ...(!nativeDriverEvent ? { notification: { title, body } } : {}),
     data: { event, ...(bookingId ? { bookingId: String(bookingId) } : {}) },
     android: {
       priority: isTip ? 'normal' : 'high', ttl: seconds * 1000,
-      notification: { channelId: isTip ? 'golongdrive_tips' :
+      ...(!nativeDriverEvent ? { notification: { channelId: isTip ? 'golongdrive_tips' :
         event === 'offer' ? 'golongdrive_ride_requests_v2' : 'golongdrive_updates',
         sound: event === 'offer' ? 'ride_request' : 'default',
-        visibility: 'private', tag: isTip ? 'customer-hourly-tip' : tag },
+        visibility: 'private', tag: isTip ? 'customer-hourly-tip' : tag } } : {}),
     },
     apns: {
       headers: { 'apns-push-type': 'alert', 'apns-priority': '10',
         'apns-expiration': String(Math.floor(Date.now()/1000) + seconds),
         ...(tag ? { 'apns-collapse-id': tag } : {}) },
-      payload: { aps: { sound: 'default' } },
+      payload: { aps: { alert: { title, body }, sound: 'default',
+        ...(nativeDriverEvent && event === 'offer' ? { category: 'RIDE_OFFER' } : {}) } },
     },
   };
 }
@@ -78,7 +82,7 @@ async function dispatch(role, ids, event, bookingId, notice, provider = messagin
       if (!recipients.length) return false;
       filter.userId = { $in: recipients };
     } else if (!['broadcast', 'tip'].includes(event)) return false;
-    const message = payload(event, bookingId, notice);
+    const message = payload(event, bookingId, notice, role);
     const cursor = PushDevice.find(filter).select('token userId').lean().cursor();
     await cursor.eachAsync(batch => deliver(client, batch, message), { batchSize: 500 });
     return true;

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:golongdrive_push/golongdrive_push.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +9,7 @@ import '../../app/theme.dart';
 import '../../core/data/api_service.dart';
 import '../../core/data/auth_service.dart';
 import '../../core/data/socket_service.dart';
+import '../../core/data/ride_overlay_bridge.dart';
 import '../city_rides/city_rides_service.dart';
 import '../dashboard/dashboard_screen.dart';
 import '../rides/rides_screen.dart';
@@ -40,6 +42,7 @@ class _TabShellState extends State<TabShell> with WidgetsBindingObserver {
   Timer? _offerCheck;
   bool _checkingOffers = false;
   bool _resumed = true;
+  bool _driverOnline = false;
   bool _alertOpen = false;
   final Set<String> _seenOffers = {};
   final List<Map<String, dynamic>> _queuedOffers = [];
@@ -48,17 +51,25 @@ class _TabShellState extends State<TabShell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    RideOverlayBridge.initialize();
     _rideOffers = SocketService.onRideRequest.listen(_receiveOffer);
     _cityOffers = SocketService.onCityRideRequest.listen(_receiveOffer);
-    _takenOffers = SocketService.onRideTaken.listen(_removeQueuedOffer);
+    _takenOffers = SocketService.onRideTaken.listen((id) {
+      _removeQueuedOffer(id);
+      RideOverlayBridge.taken(id);
+    });
     _cancelledOffers = SocketService.onRideCancelled.listen((data) {
       final id = (data['bookingId'] ?? data['_id'])?.toString();
-      if (id != null) _removeQueuedOffer(id);
+      if (id != null) {
+        _removeQueuedOffer(id);
+        RideOverlayBridge.cancelled(id);
+      }
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       RidePush.instance.bind(ApiService.baseUrl,
           AuthService.getAccessTokenForRequest, _openPushEvent);
+      RideOverlayBridge.checkInitialRoute();
       SocketService.init();
       _checkForOffers();
       _offerCheck = Timer.periodic(const Duration(seconds: 20), (_) {
@@ -76,7 +87,13 @@ class _TabShellState extends State<TabShell> with WidgetsBindingObserver {
   void _openPushEvent(String event, String? bookingId) {
     if (!mounted) return;
     if (event == 'offer') {
-      if (bookingId != null) _loadOffer(bookingId);
+      if (bookingId != null) {
+        if (Platform.isAndroid) {
+          RideOverlayBridge.offer(bookingId);
+        } else {
+          _loadOffer(bookingId);
+        }
+      }
       return;
     }
     if (event == 'taken') {
@@ -86,6 +103,8 @@ class _TabShellState extends State<TabShell> with WidgetsBindingObserver {
       RidePush.instance.messenger.currentState?.showSnackBar(const SnackBar(
         content: Text('Someone already accepted this ride.'),
       ));
+    } else if (event == 'cancelled' && bookingId != null) {
+      SocketService.notifyRideCancelled(bookingId);
     } else if (event == 'broadcast') {
       appRouter.push('/profile/notifications');
     } else {
@@ -107,12 +126,17 @@ class _TabShellState extends State<TabShell> with WidgetsBindingObserver {
   }
 
   void _receiveOffer(Map<String, dynamic> booking) {
-    if (!mounted) return;
+    if (!mounted || !_driverOnline) return;
     final id = (booking['_id'] ?? booking['bookingId'])?.toString() ?? '';
     if (id.isEmpty || !_seenOffers.add(id)) return;
     final expiry = DateTime.tryParse(booking['offerExpiresAt']?.toString() ?? '');
     if (expiry != null && !expiry.isAfter(DateTime.now())) return;
     CityRidesService.instance.ingestSocketRequest(booking);
+    if (Platform.isAndroid) {
+      RideOverlayBridge.offer(
+          (booking['bookingId'] ?? booking['_id']).toString());
+      return;
+    }
     _queuedOffers.add(booking);
     _showNextOffer();
   }
@@ -145,6 +169,9 @@ class _TabShellState extends State<TabShell> with WidgetsBindingObserver {
       if (!mounted || profile.statusCode != 200) return;
       final profileData = jsonDecode(profile.body)['data'];
       final driver = profileData['driver'] ?? profileData;
+      _driverOnline = driver['onlineStatus'] == 'online';
+      if (_driverOnline) await AuthService.syncNativeTokens();
+      await RideOverlayBridge.setOnline(_driverOnline);
       if (driver['onlineStatus'] != 'online' ||
           driver['availabilityStatus'] != 'available') {
         return;

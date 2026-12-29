@@ -4,7 +4,7 @@ const { pushRide } = require('../services/push.service');
 const Booking = require('../models/Booking.model');
 const Driver = require('../models/Driver.model');
 const { calculateEstimatedFare } = require('../services/fare.service');
-const { addTimelineEntry, emitBookingEvent, broadcastRideRequest } = require('../services/booking.service');
+const { addTimelineEntry, emitBookingEvent, broadcastRideRequest, notifyOfferedDriversRideCancelled } = require('../services/booking.service');
 const { generateEarningRecord } = require('../services/earning.service');
 const Payment = require('../models/Payment.model');
 const { sendSuccess } = require('../helpers/response.helper');
@@ -105,7 +105,13 @@ const cancelBooking = asyncHandler(async (req, res) => {
   await booking.save();
 
   await addTimelineEntry(booking._id, 'Booking Cancelled', 'Admin', reason || 'Cancelled by Admin');
-  pushRide('driver', booking.driver || booking.targetDriver, 'cancelled', booking.bookingId);
+  try {
+    const offered = await Booking.findById(booking._id).select('+offeredDrivers');
+    notifyOfferedDriversRideCancelled(offered || booking);
+  } catch (error) {
+    console.warn('Could not load cancellation alert recipients:', error.message);
+    notifyOfferedDriversRideCancelled(booking);
+  }
   pushRide('customer', booking.customer, 'cancelled', booking.bookingId);
   emitBookingEvent('booking:cancelled', { bookingId: booking.bookingId, status: booking.rideStatus });
 

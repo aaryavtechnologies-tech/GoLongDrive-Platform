@@ -41,6 +41,7 @@ class RidePush with WidgetsBindingObserver {
   static const _storage = FlutterSecureStorage();
   static const _key = 'registered_fcm_token';
   FirebaseMessaging? _fcm;
+  String? _bundleId;
   ({String event, String? bookingId})? _pending;
   String? _base;
   Future<String?> Function()? _access;
@@ -57,6 +58,7 @@ class RidePush with WidgetsBindingObserver {
     }
     final options = pushOptions(env, Platform.operatingSystem, bundleId);
     if (options == null) return;
+    _bundleId = bundleId;
     try {
       await Firebase.initializeApp(options: options);
       final fcm = FirebaseMessaging.instance;
@@ -103,11 +105,14 @@ class RidePush with WidgetsBindingObserver {
   }
 
   void _foreground(RemoteMessage message) {
-    if (_access == null || message.notification == null) return;
-    if (message.data['event'] == 'offer' || message.data['event'] == 'taken') {
+    if (_access == null) return;
+    final event = message.data['event'];
+    if (event == 'offer' || event == 'taken' ||
+        (event == 'cancelled' && _bundleId == 'com.golongdrive.driver')) {
       _opened(message);
       return;
     }
+    if (message.notification == null) return;
     final n = message.notification!;
     messenger.currentState?.showSnackBar(
       SnackBar(

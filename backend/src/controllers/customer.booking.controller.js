@@ -1,10 +1,9 @@
-const { pushRide } = require('../services/push.service');
 // src/controllers/customer.booking.controller.js
 
 const Booking = require('../models/Booking.model');
 const Driver = require('../models/Driver.model');
 const { calculateEstimatedFare, calculateFareFromSettings } = require('../services/fare.service');
-const { generateBookingId, addTimelineEntry, emitBookingEvent, broadcastRideRequest } = require('../services/booking.service');
+const { generateBookingId, addTimelineEntry, emitBookingEvent, broadcastRideRequest, notifyOfferedDriversRideCancelled } = require('../services/booking.service');
 const { sendBookingConfirmationEmail, sendBookingCancelledEmail } = require('../services/email.service');
 const { sendSuccess } = require('../helpers/response.helper');
 const ApiError = require('../utils/ApiError');
@@ -286,7 +285,7 @@ const cancelBooking = asyncHandler(async (req, res) => {
   await addTimelineEntry(booking._id, 'Booking Cancelled', customerId, timelineNote);
 
   // Real-time socket notification to driver and rooms
-  const { getDriverSocket, getIO } = require('../config/socket');
+  const { getIO } = require('../config/socket');
   try {
     const io = getIO();
     const cancelPayload = {
@@ -298,16 +297,6 @@ const cancelBooking = asyncHandler(async (req, res) => {
       status: RIDE_STATUS.CANCELLED_BY_CUSTOMER,
     };
 
-    const notifiedDriver = booking.driver || booking.targetDriver;
-    if (notifiedDriver) {
-      const driverId = (notifiedDriver._id || notifiedDriver).toString();
-      const driverSockId = getDriverSocket(driverId);
-      if (driverSockId) {
-        io.to(driverSockId).emit('ride:cancelled', cancelPayload);
-        io.to(driverSockId).emit('booking:cancelled', cancelPayload);
-      }
-    }
-
     io.to(`ride:${booking.bookingId}`).emit('ride:cancelled', cancelPayload);
     io.to(`ride:${booking._id}`).emit('ride:cancelled', cancelPayload);
     io.to(`ride:${booking.bookingId}`).emit('booking:cancelled', cancelPayload);
@@ -316,7 +305,13 @@ const cancelBooking = asyncHandler(async (req, res) => {
     console.error('Socket emit error on customer cancellation:', err.message);
   }
 
-  pushRide('driver', booking.driver || booking.targetDriver, 'cancelled', booking.bookingId);
+  try {
+    const offered = await Booking.findById(booking._id).select('+offeredDrivers');
+    notifyOfferedDriversRideCancelled(offered || booking);
+  } catch (error) {
+    console.warn('Could not load cancellation alert recipients:', error.message);
+    notifyOfferedDriversRideCancelled(booking);
+  }
   emitBookingEvent('booking:cancelled', {
     bookingId: booking.bookingId,
     status: booking.rideStatus,

@@ -62,15 +62,19 @@ test('device ownership follows authenticated login and stale logout cannot detac
   await assert.rejects(invoke(register, {token: 'bad', platform:'web'}));
 });
 
-test('lock screen payload is a visible, short-lived alert without sensitive ride data', () => {
-  const m = payload('offer', 'CAB-123');
+test('Android driver offer is data-only and iOS keeps an actionable alert', () => {
+  const m = payload('offer', 'CAB-123', null, 'driver');
   assert.equal(m.android.ttl, 600000);
   assert.equal(m.android.priority, 'high');
-  assert.equal(m.android.notification.channelId,'golongdrive_ride_requests_v2');
-  assert.equal(m.android.notification.sound,'ride_request');
+  assert.equal(m.android.notification, undefined);
+  assert.equal(m.notification, undefined);
   assert.equal(m.apns.headers['apns-push-type'], 'alert');
-  assert.ok(m.notification.body);
+  assert.equal(m.apns.payload.aps.category, 'RIDE_OFFER');
+  assert.ok(m.apns.payload.aps.alert.body);
   assert.deepEqual(m.data, {event:'offer',bookingId:'CAB-123'});
+  for (const event of ['taken', 'cancelled']) {
+    assert.equal(payload(event, 'CAB-123', null, 'driver').notification, undefined);
+  }
   for (const event of ['taken','assigned','arrived','accepted','started','completed','cancelled','paid','payment','approved','unavailable','account']) {
     assert.ok(payload(event).notification.title);
   }

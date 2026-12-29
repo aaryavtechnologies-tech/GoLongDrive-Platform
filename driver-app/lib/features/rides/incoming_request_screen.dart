@@ -26,12 +26,13 @@ class IncomingRequestScreen extends StatefulWidget {
 
 class _IncomingRequestScreenState extends State<IncomingRequestScreen>
     with SingleTickerProviderStateMixin {
-  static const _requestTotalSeconds = 10 * 60;
+  static const _requestTotalSeconds = 10;
   int _requestSeconds = _requestTotalSeconds;
   late final AnimationController _timerController;
   final AudioPlayer _audioPlayer = AudioPlayer();
   bool _resolved = false;
   bool _loading = false;
+  Timer? _resultClose;
   StreamSubscription? _rideTakenSub;
   StreamSubscription? _rideCancelledSub;
   dynamic _booking;
@@ -44,7 +45,7 @@ class _IncomingRequestScreenState extends State<IncomingRequestScreen>
     super.initState();
     // Animation controller will be initialized in didChangeDependencies
 
-    // Play notification sound
+    // This Flutter screen is the iOS and Android notification fallback.
     _playSound();
 
     // Close screen if another driver accepted this same ride
@@ -53,7 +54,7 @@ class _IncomingRequestScreenState extends State<IncomingRequestScreen>
         final myBookingId =
             (_booking['bookingId'] ?? _booking['_id'])?.toString();
         if (myBookingId == takenBookingId && mounted) {
-          if (!_resolved) _showMissed('Someone already accepted this ride.');
+          if (!_resolved) _showMissed('Someone is already accepting this ride');
         }
       }
     });
@@ -61,7 +62,7 @@ class _IncomingRequestScreenState extends State<IncomingRequestScreen>
       final cancelledId = (data['bookingId'] ?? data['_id'])?.toString();
       final myBookingId = (_booking?['bookingId'] ?? _booking?['_id'])?.toString();
       if (mounted && cancelledId != null && cancelledId == myBookingId) {
-        _showMissed('This ride was cancelled.');
+        _showMissed('Ride cancelled');
       }
     });
   }
@@ -81,13 +82,13 @@ class _IncomingRequestScreenState extends State<IncomingRequestScreen>
         _booking?['offerExpiresAt']?.toString() ?? '',
       );
       if (expiresAt != null) {
-        initialSeconds = expiresAt.difference(DateTime.now()).inSeconds;
+        if (!expiresAt.isAfter(DateTime.now())) initialSeconds = 0;
       }
 
       if (initialSeconds <= 0) {
         initialSeconds = 1;
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _showMissed('Request Expired');
+          if (mounted) context.pop();
         });
       }
 
@@ -98,7 +99,7 @@ class _IncomingRequestScreenState extends State<IncomingRequestScreen>
         duration: Duration(seconds: _requestSeconds),
       )..addStatusListener((status) {
           if (status == AnimationStatus.completed) {
-            _showMissed('Request Expired');
+            if (mounted && !_resolved) context.pop();
           }
         });
       _timerController.forward();
@@ -107,6 +108,7 @@ class _IncomingRequestScreenState extends State<IncomingRequestScreen>
 
   Future<void> _playSound() async {
     try {
+      await _audioPlayer.setReleaseMode(ReleaseMode.loop);
       await _audioPlayer.play(AssetSource('sounds/ride_request.mp3'));
     } catch (e) {
       debugPrint('IncomingRequest: sound error: $e');
@@ -123,6 +125,10 @@ class _IncomingRequestScreenState extends State<IncomingRequestScreen>
         _showMissedState = true;
         _missedReason = reason;
       });
+      _resultClose?.cancel();
+      _resultClose = Timer(const Duration(seconds: 2), () {
+        if (mounted) context.pop();
+      });
     }
   }
 
@@ -132,6 +138,7 @@ class _IncomingRequestScreenState extends State<IncomingRequestScreen>
     _rideTakenSub?.cancel();
     _rideCancelledSub?.cancel();
     _audioPlayer.dispose();
+    _resultClose?.cancel();
     super.dispose();
   }
 
@@ -191,16 +198,8 @@ class _IncomingRequestScreenState extends State<IncomingRequestScreen>
     _timerController.stop();
     _audioPlayer.stop();
 
-    // Fire-and-forget reject API call
-    final bookingMongoId = booking?['_id']?.toString();
-    if (bookingMongoId != null) {
-      ApiService.post('/driver/bookings/rides/$bookingMongoId/reject',
-              body: {'reason': 'Driver declined'})
-          .then((_) {}, onError: (e) => debugPrint('Reject API error: $e'));
-    }
-
-    // Pass back the declined booking ID so the dashboard can suppress re-shows
-    if (mounted) context.pop(bookingMongoId ?? '');
+    // Closing the alert does not reject or expire the server-side offer.
+    if (mounted) context.pop();
   }
 
   @override

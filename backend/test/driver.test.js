@@ -80,6 +80,59 @@ test('an expired broadcast cannot be accepted', async t => {
   assert.equal(claim.mock.callCount(), 0);
 });
 
+test('two eligible drivers racing for one offer produce exactly one winner', async t => {
+  const state = { driver: null, rideStatus: status.SEARCHING_DRIVER };
+  const expiry = new Date(Date.now() + 600000);
+  t.mock.method(Booking, 'findOne', async query => {
+    if (query.bookingId) return { _id: 'id', bookingId: 'CAB-1',
+      vehicleType: 'Sedan', offerExpiresAt: expiry, ...state };
+    if (query.driver && state.driver === query.driver &&
+        state.rideStatus === status.DRIVER_ACCEPTED) {
+      return { _id: 'id', bookingId: 'CAB-1', ...state };
+    }
+    return null;
+  });
+  t.mock.method(Booking, 'exists', async () => null);
+  t.mock.method(Driver, 'findById', () => ({ select: async () => eligibleDriver() }));
+  t.mock.method(Booking, 'findById', () => ({
+    select() { return this; }, lean: async () => ({ offeredDrivers: [] }),
+  }));
+  t.mock.method(Driver, 'findByIdAndUpdate', async () => {});
+  t.mock.method(timeline, 'create', async () => {});
+  const claims = t.mock.method(Booking, 'findOneAndUpdate', async (query, update) => {
+    await new Promise(resolve => setImmediate(resolve));
+    if (state.rideStatus !== query.rideStatus || state.driver !== null ||
+        query.offerExpiresAt.$gt >= expiry) return null;
+    Object.assign(state, update.$set);
+    return { _id: 'id', bookingId: 'CAB-1', ...state };
+  });
+  const results = await Promise.allSettled([
+    invoke(acceptRide, 'driver-a'), invoke(acceptRide, 'driver-b'),
+  ]);
+  assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
+  assert.equal(results.filter(result => result.status === 'rejected').length, 1);
+  assert.equal(claims.mock.callCount(), 2);
+  assert.ok(['driver-a', 'driver-b'].includes(state.driver));
+});
+
+test('closing a 10-second popup leaves its 10-minute offer acceptable', async t => {
+  const createdAt = new Date(Date.now() - 11000);
+  const ride = { _id: 'id', bookingId: 'CAB-1', vehicleType: 'Sedan',
+    rideStatus: status.SEARCHING_DRIVER, driver: null, createdAt,
+    offerExpiresAt: new Date(createdAt.getTime() + 600000) };
+  t.mock.method(Booking, 'findOne', async () => ride);
+  t.mock.method(Booking, 'exists', async () => null);
+  t.mock.method(Driver, 'findById', () => ({ select: async () => eligibleDriver() }));
+  t.mock.method(Booking, 'findById', () => ({
+    select() { return this; }, lean: async () => ({ offeredDrivers: [] }),
+  }));
+  t.mock.method(Driver, 'findByIdAndUpdate', async () => {});
+  t.mock.method(timeline, 'create', async () => {});
+  t.mock.method(Booking, 'findOneAndUpdate', async (_, update) =>
+    Object.assign(ride, update.$set));
+  assert.equal((await invoke(acceptRide)).booking.rideStatus, status.DRIVER_ACCEPTED);
+});
+
 test('dashboard handles an empty ledger and uses recorded net earnings and kilometres', async t => {
   const today = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
   const earnings = [], rides = [];

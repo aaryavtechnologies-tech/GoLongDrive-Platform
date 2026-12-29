@@ -225,6 +225,26 @@ const notifyOtherDriversRideTaken = (driverIds, winnerDriverId, bookingIdStr) =>
   }
 };
 
+const notifyOfferedDriversRideCancelled = (booking) => {
+  const ids = [...new Set([
+    ...(booking.offeredDrivers || []), booking.targetDriver, booking.driver,
+  ].filter(Boolean).map(id => (id._id || id).toString()))];
+  if (!ids.length) return;
+  pushRide('driver', ids, 'cancelled', booking.bookingId);
+  try {
+    const io = getIO();
+    const payload = { bookingId: booking.bookingId, _id: booking._id,
+      status: booking.rideStatus };
+    for (const id of ids) {
+      const socketId = getDriverSocket(id);
+      if (socketId) io.to(socketId).emit('ride:cancelled', payload);
+    }
+  } catch (error) {
+    console.error('notifyOfferedDriversRideCancelled error:', error);
+  }
+  global._broadcastMap?.delete(booking._id.toString());
+};
+
 /**
  * Handle Driver Rejection / Timeout
  * @param {string} bookingId
@@ -572,5 +592,6 @@ module.exports = {
   handleDriverRejection,
   notifyCustomerDriverAssigned,
   notifyOtherDriversRideTaken,
+  notifyOfferedDriversRideCancelled,
   normaliseVehicleType,
 };

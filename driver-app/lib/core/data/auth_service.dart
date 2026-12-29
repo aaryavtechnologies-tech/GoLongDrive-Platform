@@ -6,6 +6,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/env_config.dart';
+import 'ride_overlay_bridge.dart';
 
 class AuthService {
   static const String _tokenKey = 'driver_auth_token';
@@ -45,6 +46,7 @@ class AuthService {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_tokenKey, token);
     await _secureStorage.write(key: _tokenKey, value: token);
+    try { await RideOverlayBridge.setTokens(access: token); } catch (_) {}
     _refreshUnavailableUntil = null;
     authState.value = true;
   }
@@ -57,7 +59,17 @@ class AuthService {
     final token = match?.group(1);
     if (token != null && token.isNotEmpty) {
       await _secureStorage.write(key: _refreshTokenKey, value: token);
+      try { await RideOverlayBridge.setTokens(refresh: token); } catch (_) {}
     }
+  }
+
+  static Future<void> syncNativeTokens() async {
+    try {
+      await RideOverlayBridge.setTokens(
+        access: await getToken(),
+        refresh: await _secureStorage.read(key: _refreshTokenKey),
+      );
+    } catch (_) {}
   }
 
   static Future<void> saveUserId(String? userId) async {
@@ -220,6 +232,23 @@ class AuthService {
   }
 
   static Future<void> clearAuth() async {
+    try {
+      await RideOverlayBridge.setOnline(false);
+    } catch (_) {
+      // The session must still be cleared if Android is tearing down.
+    }
+    final token = await getToken();
+    if (token != null) {
+      try {
+        await http.patch(
+          Uri.parse('${EnvConfig.apiUrl}/driver/bookings/status'),
+          headers: {'Authorization': 'Bearer $token',
+            'Content-Type': 'application/json'},
+          body: jsonEncode({'onlineStatus': 'offline'}),
+        ).timeout(const Duration(seconds: 2));
+      } catch (_) {}
+    }
+    try { await RideOverlayBridge.clearTokens(); } catch (_) {}
     RidePush.instance.signOut(await getToken());
     _resetSession();
     final prefs = await SharedPreferences.getInstance();

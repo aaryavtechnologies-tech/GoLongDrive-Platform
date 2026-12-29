@@ -18,7 +18,8 @@ class CityRidesScreen extends StatefulWidget {
   State<CityRidesScreen> createState() => _CityRidesScreenState();
 }
 
-class _CityRidesScreenState extends State<CityRidesScreen> {
+class _CityRidesScreenState extends State<CityRidesScreen>
+    with WidgetsBindingObserver {
   final CityRidesService _service = CityRidesService.instance;
   final Set<String> _animatingOutIds = {};
   String _enteredPin = '';
@@ -39,6 +40,7 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _service.forceRefresh();
     _service.activeRide.addListener(_onActiveRideChanged);
     SocketService.init().then((_) {
@@ -46,7 +48,6 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
       _cityRideSocketSub = SocketService.onCityRideRequest.listen((booking) {
         if (!mounted) return;
         _service.ingestSocketRequest(booking, forceAccept: true);
-        HapticFeedback.mediumImpact();
       });
 
       _cancelSub = SocketService.onRideCancelled.listen((data) {
@@ -122,6 +123,11 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
     _onActiveRideChanged();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _service.forceRefresh();
+  }
+
   void _onActiveRideChanged() {
     final active = _service.activeRide.value;
     if (active != null &&
@@ -188,6 +194,7 @@ class _CityRidesScreenState extends State<CityRidesScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _service.activeRide.removeListener(_onActiveRideChanged);
     _cityRideSocketSub?.cancel();
     _cancelSub?.cancel();

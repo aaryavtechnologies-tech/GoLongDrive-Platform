@@ -58,6 +58,10 @@ class SocketService {
   static Stream<Map<String, dynamic>> get onRideCancelled =>
       _rideCancelledController.stream;
 
+  static void notifyRideCancelled(String bookingId) {
+    _rideCancelledController.add({'bookingId': bookingId});
+  }
+
   /// Emits when a customer selects a payment mode after a city ride ends.
   static final StreamController<Map<String, dynamic>>
       _cityPaymentModeController = StreamController.broadcast();
