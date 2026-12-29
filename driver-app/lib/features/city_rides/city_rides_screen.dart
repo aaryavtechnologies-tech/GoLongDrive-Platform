@@ -20,6 +20,73 @@ class CityRidesScreen extends StatefulWidget {
   State<CityRidesScreen> createState() => _CityRidesScreenState();
 }
 
+/// Active-trip summary with wrapping text for long destination addresses.
+class CityRideTripProgressCard extends StatelessWidget {
+  final String dropAddress;
+  final double tripDistanceKm;
+
+  const CityRideTripProgressCard({
+    super.key,
+    required this.dropAddress,
+    required this.tripDistanceKm,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: isDark ? AppColors.borderSubtleDark : AppColors.borderSubtleLight,
+        ),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Expanded(child: Text('Trip in Progress',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800))),
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: AppColors.success.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: const Text('EN ROUTE', style: TextStyle(
+                fontSize: 11, fontWeight: FontWeight.w800,
+                color: AppColors.success)),
+          ),
+        ]),
+        const SizedBox(height: 16),
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Icon(Icons.location_on_rounded, color: AppColors.gold, size: 22),
+          const SizedBox(width: 10),
+          Expanded(child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('DESTINATION', style: TextStyle(
+                  fontSize: 11, fontWeight: FontWeight.w800,
+                  color: AppColors.textSecondary)),
+              const SizedBox(height: 5),
+              Text(dropAddress, softWrap: true,
+                  style: const TextStyle(fontSize: 14, height: 1.35,
+                      fontWeight: FontWeight.w600)),
+            ],
+          )),
+        ]),
+        if (tripDistanceKm > 0) ...[
+          const SizedBox(height: 14),
+          Text('Trip distance · ${tripDistanceKm.toStringAsFixed(1)} km',
+              style: TextStyle(color: AppColors.textSecondary, fontSize: 12)),
+        ],
+      ]),
+    );
+  }
+}
+
 class _CityRidesScreenState extends State<CityRidesScreen>
     with WidgetsBindingObserver {
   final CityRidesService _service = CityRidesService.instance;
@@ -1442,10 +1509,6 @@ class _CityRidesScreenState extends State<CityRidesScreen>
 
   // ── Ongoing Ride Section ──────────────────────────────────────────────────
   Widget _buildOngoingRideSection(CityRideRequest ride) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final surfaceColor =
-        isDark ? AppColors.surfaceDark : AppColors.surfaceLight;
-
     return Column(
       children: [
         // Live Navigation Button
@@ -1471,63 +1534,9 @@ class _CityRidesScreenState extends State<CityRidesScreen>
         const SizedBox(height: 18),
 
         // Live Trip Stats
-        Container(
-          padding: const EdgeInsets.all(18),
-          decoration: BoxDecoration(
-            color: surfaceColor,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: isDark
-                  ? AppColors.borderSubtleDark
-                  : AppColors.borderSubtleLight,
-            ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    'Trip in Progress',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-                  ),
-                  Text(
-                    'En Route',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.success,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: const LinearProgressIndicator(
-                  value: 0.65,
-                  minHeight: 8,
-                  backgroundColor: Colors.black12,
-                  valueColor: AlwaysStoppedAnimation<Color>(AppColors.gold),
-                ),
-              ),
-              const SizedBox(height: 14),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    'Destination: ${ride.dropAddress}',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.textSecondary,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
+        CityRideTripProgressCard(
+          dropAddress: ride.dropAddress,
+          tripDistanceKm: ride.tripDistanceKm,
         ),
       ],
     );
@@ -1814,6 +1823,11 @@ class _CityRidesScreenState extends State<CityRidesScreen>
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Theme.of(context).brightness == Brightness.dark
+          ? AppColors.surfaceDark : AppColors.surfaceLight,
+      constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.85),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
@@ -1830,11 +1844,16 @@ class _CityRidesScreenState extends State<CityRidesScreen>
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Cancel City Ride',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-                ),
+                const Row(children: [
+                  Icon(Icons.cancel_outlined, color: AppColors.error, size: 24),
+                  SizedBox(width: 10),
+                  Expanded(child: Text('Cancel City Ride',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800))),
+                ]),
                 const SizedBox(height: 10),
+                Text('Tell us why you need to cancel this trip.',
+                    style: TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+                const SizedBox(height: 8),
                 RadioGroup<String>(
                   groupValue: selected,
                   onChanged: (value) {
@@ -1904,7 +1923,7 @@ class _CityRidesScreenState extends State<CityRidesScreen>
                                 child: CircularProgressIndicator(
                                     strokeWidth: 2, color: Colors.white),
                               )
-                            : const Text('Confirm Cancel'),
+                            : const Text('Cancel Ride'),
                       ),
                     ),
                   ],
@@ -2118,7 +2137,12 @@ class _CityRidesScreenState extends State<CityRidesScreen>
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Leave Active Ride?'),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Row(children: [
+          Icon(Icons.info_outline_rounded, color: AppColors.gold),
+          SizedBox(width: 10),
+          Expanded(child: Text('Leave ride view?')),
+        ]),
         content: const Text(
           'You have an active city ride in progress. You can return to it anytime from the City Rides menu.',
         ),
@@ -2132,7 +2156,7 @@ class _CityRidesScreenState extends State<CityRidesScreen>
               Navigator.of(ctx).pop();
               Navigator.of(context).pop();
             },
-            child: const Text('Exit View'),
+            child: const Text('Leave View'),
           ),
         ],
       ),

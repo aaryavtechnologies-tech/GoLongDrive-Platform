@@ -9,6 +9,18 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  testWidgets('active trip card wraps a long destination on a narrow screen',
+      (tester) async {
+    const address = '352/353, 370/371, Gota Gam, Gota, Ahmedabad, Gujarat 382481, India';
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: Center(
+      child: SizedBox(width: 280, child: CityRideTripProgressCard(
+        dropAddress: address, tripDistanceKm: 4,
+      )),
+    ))));
+    expect(find.text(address), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   setUp(() async {
     FlutterSecureStorage.setMockInitialValues({});
     SharedPreferences.setMockInitialValues({});
