@@ -97,6 +97,7 @@ class RideAlertService : Service() {
     private var timer: TextView? = null
     private var message: TextView? = null
     private var acceptButton: Button? = null
+    private var dismissButton: Button? = null
     private var activeRideId: String? = null
     private var gpsStarted = false
     private var lastGpsSentAt = 0L
@@ -342,8 +343,8 @@ class RideAlertService : Service() {
         if (!unlocked(this)) { hideAndNext(); return }
         val window = getSystemService(WINDOW_SERVICE) as WindowManager
         val blue = Color.rgb(34, 86, 212)
-        val ink = Color.rgb(18, 33, 53)
-        val muted = Color.rgb(88, 102, 121)
+        val ink = Color.rgb(20, 67, 156)
+        val muted = Color.rgb(93, 120, 166)
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(16), dp(18), dp(18))
@@ -354,24 +355,27 @@ class RideAlertService : Service() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        header.addView(label("NEW RIDE REQUEST", 15f, true).apply {
-            setTextColor(blue)
-            letterSpacing = 0.05f
+        header.addView(label("New ride request", 20f, true).apply {
+            setTextColor(ink)
         }, LinearLayout.LayoutParams(0, -2, 1f))
         header.addView(label("×", 25f).apply {
             gravity = Gravity.CENTER
+            setTextColor(blue)
             contentDescription = "Close ride alert"
-            background = rounded(Color.rgb(241, 244, 248), 12)
+            background = rounded(Color.rgb(233, 239, 252), 21)
             setOnClickListener { hideAndNext() }
         }, LinearLayout.LayoutParams(dp(42), dp(42)))
         card.addView(header)
         val fare = booking.optDouble("finalFare", booking.optDouble("estimatedFare", 0.0))
-        card.addView(label("₹${fare.toInt()}", 32f, true).apply {
+        card.addView(label("₹${fare.toInt()}", 34f, true).apply {
             setTextColor(ink)
             setPadding(0, dp(5), 0, 0)
         })
         val tripKm = booking.optDouble("estimatedDistance", 0.0)
-        card.addView(label("◈  Trip distance  ·  ${"%.1f".format(tripKm)} km", 14f, true).apply {
+        val duration = booking.optInt("estimatedDuration", 0)
+        val tripSummary = "${"%.1f".format(tripKm)} km trip" +
+            if (duration > 0) "  •  ~$duration min" else ""
+        card.addView(label(tripSummary, 14f, true).apply {
             setTextColor(muted)
             setPadding(0, 0, 0, dp(12))
         })
@@ -380,10 +384,12 @@ class RideAlertService : Service() {
         fun addAddress(title: String, address: String, color: Int) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
-                setPadding(dp(10), dp(10), dp(10), dp(10))
-                background = rounded(Color.rgb(246, 248, 251), 12)
+                setPadding(0, dp(8), 0, dp(8))
             }
-            row.addView(label("●", 18f, true).apply { setTextColor(color) },
+            row.addView(label(if (title == "PICKUP") "●" else "■", 18f, true).apply {
+                setTextColor(color)
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            },
                 LinearLayout.LayoutParams(dp(28), -2))
             val copy = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             copy.addView(label(title, 11f, true).apply {
@@ -394,12 +400,17 @@ class RideAlertService : Service() {
                 setLineSpacing(dp(2).toFloat(), 1f)
             })
             row.addView(copy, LinearLayout.LayoutParams(0, -2, 1f))
-            addresses.addView(row, LinearLayout.LayoutParams(-1, -2).apply {
-                bottomMargin = dp(8)
-            })
+            addresses.addView(row, LinearLayout.LayoutParams(-1, -2))
+            if (title == "PICKUP") {
+                addresses.addView(View(this).apply {
+                    background = rounded(Color.rgb(160, 182, 226), 1)
+                }, LinearLayout.LayoutParams(dp(2), dp(12)).apply {
+                    leftMargin = dp(13)
+                })
+            }
         }
-        addAddress("PICKUP", booking.optString("pickupAddress", ""), Color.rgb(20, 159, 96))
-        addAddress("DROP-OFF", booking.optString("dropAddress", ""), Color.rgb(226, 70, 66))
+        addAddress("PICKUP", booking.optString("pickupAddress", ""), blue)
+        addAddress("DROP-OFF", booking.optString("dropAddress", ""), blue)
         addressScroll.addView(addresses)
         card.addView(addressScroll, LinearLayout.LayoutParams(-1,
             minOf(dp(210), (resources.displayMetrics.heightPixels * 0.28).toInt())))
@@ -407,7 +418,7 @@ class RideAlertService : Service() {
             setTextColor(Color.rgb(180, 45, 42))
             setPadding(0, dp(8), 0, dp(4))
         }.also { card.addView(it) }
-        timer = label("10 s to respond", 13f, true).apply {
+        timer = label("Alert closes in 10 s", 13f, true).apply {
             setTextColor(blue)
             setPadding(0, dp(9), 0, dp(5))
         }.also { card.addView(it) }
@@ -418,7 +429,7 @@ class RideAlertService : Service() {
             card.addView(this)
         }
         acceptButton = Button(this).apply {
-            text = "Accept ride"
+            text = "Accept"
             textSize = 16f
             isAllCaps = false
             setTextColor(Color.WHITE)
@@ -426,6 +437,16 @@ class RideAlertService : Service() {
             setOnClickListener { accept() }
         }.also { card.addView(it, LinearLayout.LayoutParams(-1, dp(54)).apply {
             topMargin = dp(12)
+        }) }
+        dismissButton = Button(this).apply {
+            text = "Dismiss"
+            textSize = 16f
+            isAllCaps = false
+            setTextColor(blue)
+            background = rounded(Color.rgb(233, 239, 252), 14)
+            setOnClickListener { hideAndNext() }
+        }.also { card.addView(it, LinearLayout.LayoutParams(-1, dp(48)).apply {
+            topMargin = dp(8)
         }) }
         val params = WindowManager.LayoutParams(-1, -2,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -458,7 +479,7 @@ class RideAlertService : Service() {
                 if (overlay == null) return
                 if (!unlocked(this@RideAlertService)) { hideAndNext(); return }
                 secondsLeft--
-                timer?.text = "$secondsLeft s to respond"
+                timer?.text = "Alert closes in $secondsLeft s"
                 progress?.progress = secondsLeft
                 if (secondsLeft <= 0) hideAndNext() else main.postDelayed(this, 1000)
             }
@@ -502,6 +523,7 @@ class RideAlertService : Service() {
         accepting = true
         acceptButton?.isEnabled = false
         acceptButton?.visibility = View.GONE
+        dismissButton?.visibility = View.GONE
         timer?.visibility = View.GONE
         progress?.visibility = View.GONE
         message?.text = text
@@ -521,7 +543,7 @@ class RideAlertService : Service() {
         overlay?.let { try { (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(it) }
             catch (_: Exception) {} }
         overlay = null; current = null; currentMongoId = null; accepting = false
-        timer = null; progress = null; message = null; acceptButton = null
+        timer = null; progress = null; message = null; acceptButton = null; dismissButton = null
         showNext()
     }
 
