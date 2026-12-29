@@ -19,51 +19,109 @@ const isConfigured = () => {
   return key && key !== 'YOUR_GOOGLE_MAPS_API_KEY' && key !== 'YOUR_OLA_MAPS_API_KEY';
 };
 
-const autocomplete = async (input) => {
-  if (!isConfigured()) return [];
-  try {
-    const response = await httpGet(`https://maps.googleapis.com/maps/api/place/autocomplete/json`, {
-      params: { input, key: getApiKey(), components: 'country:in' }
-    });
-
-    if (response.data.status !== 'OK' && response.data.status !== 'ZERO_RESULTS') {
-      const msg = response.data.error_message ? `${response.data.status}: ${response.data.error_message}` : response.data.status;
-      throw new Error(`Google Maps autocomplete status: ${msg}`);
-    }
-
-    return (response.data.predictions || []).map(p => ({
-      placeId: p.place_id,
-      mainText: p.structured_formatting?.main_text || p.description,
-      secondaryText: p.structured_formatting?.secondary_text || ''
-    }));
-  } catch (error) {
-    console.error('Google Maps autocomplete failed:', error.message);
-    return [];
+const placesRequest = async (url, options) => {
+  if (!isConfigured()) throw new Error('Google Maps key is not configured on the server');
+  const response = await fetch(url, {
+    ...options,
+    headers: {
+      'X-Goog-Api-Key': getApiKey(),
+      ...(options?.headers || {}),
+    },
+    signal: AbortSignal.timeout(10000),
+  });
+  const body = await response.json();
+  if (!response.ok || body.error) {
+    const code = body.error?.status || response.status;
+    throw new Error(`Google Places ${code}: ${body.error?.message || 'Request failed'}`);
   }
+  return body;
 };
 
-const placeDetails = async (placeId) => {
-  if (!isConfigured()) return { lat: 23.0225, lng: 72.5714, address: 'Fallback geocoded place' };
-  try {
-    const response = await httpGet(`https://maps.googleapis.com/maps/api/place/details/json`, {
-      params: { place_id: placeId, key: getApiKey() }
-    });
+const useNewPlaces = () => process.env.GOOGLE_PLACES_API_VERSION === 'new';
 
-    if (response.data.status !== 'OK') {
-      const msg = response.data.error_message ? `${response.data.status}: ${response.data.error_message}` : response.data.status;
-      throw new Error(`Google Maps details status: ${msg}`);
-    }
-
-    const location = response.data.result?.geometry?.location || {};
-    return {
-      lat: location.lat,
-      lng: location.lng,
-      address: response.data.result?.formatted_address || response.data.result?.name || ''
-    };
-  } catch (error) {
-    console.error('Google Maps details failed:', error.message);
-    return { lat: 23.0225, lng: 72.5714, address: 'Fallback geocoded place' };
+const legacyAutocomplete = async (input, origin, sessionToken) => {
+  if (!isConfigured()) throw new Error('Google Maps key is not configured on the server');
+  const response = await httpGet('https://maps.googleapis.com/maps/api/place/autocomplete/json', {
+    params: {
+      input, key: getApiKey(), components: 'country:in',
+      ...(origin && { location: `${origin.latitude},${origin.longitude}`,
+        origin: `${origin.latitude},${origin.longitude}`, radius: 20000 }),
+      ...(sessionToken && { sessiontoken: sessionToken }),
+    },
+  });
+  if (response.data.status !== 'OK' && response.data.status !== 'ZERO_RESULTS') {
+    throw new Error(`Google Places ${response.data.status}: ${response.data.error_message || 'Request failed'}`);
   }
+  return (response.data.predictions || []).map(place => ({
+    placeId: place.place_id,
+    mainText: place.structured_formatting?.main_text || place.description || '',
+    secondaryText: place.structured_formatting?.secondary_text || '',
+    distanceMeters: place.distance_meters ?? null,
+  }));
+};
+
+const autocomplete = async (input, { lat, lng, sessionToken } = {}) => {
+  const origin = Number.isFinite(lat) && Number.isFinite(lng) &&
+    lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180
+    ? { latitude: lat, longitude: lng } : null;
+  if (!useNewPlaces()) return legacyAutocomplete(input, origin, sessionToken);
+  const body = {
+    input,
+    includedRegionCodes: ['in'],
+    ...(origin && {
+      origin,
+      locationBias: { circle: { center: origin, radius: 20000 } },
+    }),
+    ...(sessionToken && { sessionToken }),
+  };
+  const data = await placesRequest('https://places.googleapis.com/v1/places:autocomplete', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return (data.suggestions || []).flatMap(item => {
+    const place = item.placePrediction;
+    if (!place?.placeId) return [];
+    return [{
+      placeId: place.placeId,
+      mainText: place.structuredFormat?.mainText?.text || place.text?.text || '',
+      secondaryText: place.structuredFormat?.secondaryText?.text || '',
+      distanceMeters: place.distanceMeters ?? null,
+    }];
+  });
+};
+
+const placeDetails = async (placeId, sessionToken) => {
+  if (!/^[A-Za-z0-9_-]+$/.test(placeId)) throw new Error('Invalid place ID');
+  if (!useNewPlaces()) {
+    if (!isConfigured()) throw new Error('Google Maps key is not configured on the server');
+    const response = await httpGet('https://maps.googleapis.com/maps/api/place/details/json', {
+      params: { place_id: placeId, key: getApiKey(),
+        fields: 'formatted_address,geometry,name',
+        ...(sessionToken && { sessiontoken: sessionToken }) },
+    });
+    if (response.data.status !== 'OK') {
+      throw new Error(`Google Places ${response.data.status}: ${response.data.error_message || 'Request failed'}`);
+    }
+    const location = response.data.result?.geometry?.location;
+    if (!Number.isFinite(location?.lat) || !Number.isFinite(location?.lng)) {
+      throw new Error('Google Places did not return coordinates');
+    }
+    return { lat: location.lat, lng: location.lng,
+      address: response.data.result?.formatted_address || response.data.result?.name || '' };
+  }
+  const query = sessionToken ? `?sessionToken=${encodeURIComponent(sessionToken)}` : '';
+  const data = await placesRequest(`https://places.googleapis.com/v1/places/${placeId}${query}`, {
+    headers: { 'X-Goog-FieldMask': 'location,formattedAddress,displayName' },
+  });
+  if (!Number.isFinite(data.location?.latitude) || !Number.isFinite(data.location?.longitude)) {
+    throw new Error('Google Places did not return coordinates');
+  }
+  return {
+    lat: data.location.latitude,
+    lng: data.location.longitude,
+    address: data.formattedAddress || data.displayName?.text || '',
+  };
 };
 
 const geocode = async (address) => {
@@ -92,8 +150,7 @@ const geocode = async (address) => {
 };
 
 const reverseGeocode = async (lat, lng) => {
-  if (!isConfigured()) return `Simulated Address (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
-  try {
+  if (!isConfigured()) throw new Error('Google Maps key is not configured on the server');
     const response = await httpGet(`https://maps.googleapis.com/maps/api/geocode/json`, {
       params: { latlng: `${lat},${lng}`, key: getApiKey() }
     });
@@ -104,11 +161,8 @@ const reverseGeocode = async (lat, lng) => {
     }
 
     const result = response.data.results?.[0] || {};
-    return result.formatted_address || `Location at ${lat.toFixed(4)}, ${lng.toFixed(4)}`;
-  } catch (error) {
-    console.error('Google Maps reverse geocode failed:', error.message);
-    return `Location at ${lat.toFixed(4)}, ${lng.toFixed(4)}`;
-  }
+    if (!result.formatted_address) throw new Error('No address at this point');
+    return result.formatted_address;
 };
 
 const getRoute = async (originLat, originLng, destLat, destLng) => {

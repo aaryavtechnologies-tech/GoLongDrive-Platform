@@ -90,6 +90,7 @@ flutter:
   assets:
     - assets/images/
     - assets/images/illustrations/
+    - assets/images/map_vehicles/
     - .env
 
   # Local Poppins/Inter fonts (bundled instead of google_fonts runtime-fetch,

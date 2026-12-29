@@ -69,6 +69,9 @@ class UserSocketService {
   static Stream<Map<String, dynamic>> get onDriverLocation =>
       _driverLocationCtrl.stream;
 
+  static final StreamController<void> _nearbyChangedCtrl = StreamController.broadcast();
+  static Stream<void> get onNearbyChanged => _nearbyChangedCtrl.stream;
+
   static final StreamController<Map<String, dynamic>> _rideCancelledCtrl =
       StreamController.broadcast();
   static Stream<Map<String, dynamic>> get onRideCancelled =>
@@ -190,6 +193,8 @@ class UserSocketService {
         _driverLocationCtrl.add(Map<String, dynamic>.from(data));
       }
     });
+
+    _socket!.on('nearby:changed', (_) => _nearbyChangedCtrl.add(null));
 
     _socket!.on('ride:cancelled', (data) {
       debugPrint('📥 ride:cancelled: $data');

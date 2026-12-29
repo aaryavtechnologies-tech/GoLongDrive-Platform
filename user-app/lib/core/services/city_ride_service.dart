@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import '../data/api_client.dart';
 
 class CityRideServiceException implements Exception {
@@ -13,71 +14,48 @@ class CityRideServiceException implements Exception {
 
 class NearbyDriver {
   final String id;
-  final String fullName;
-  final String phoneNumber;
-  final String? profileImage;
-  final double rating;
   final String vehicleType;
   final String category; // 'Auto' or 'Car'
-  final String vehicleBrand;
-  final String vehicleModel;
-  final String registrationNumber;
-  final double? lat;
-  final double? lng;
+  final double lat;
+  final double lng;
   final double heading;
   final double distanceKm;
   final int etaMin;
-  final bool hasLiveGps;
 
   const NearbyDriver({
     required this.id,
-    required this.fullName,
-    required this.phoneNumber,
-    this.profileImage,
-    required this.rating,
     required this.vehicleType,
     required this.category,
-    required this.vehicleBrand,
-    required this.vehicleModel,
-    required this.registrationNumber,
-    this.lat,
-    this.lng,
+    required this.lat,
+    required this.lng,
     this.heading = 0,
     required this.distanceKm,
     required this.etaMin,
-    this.hasLiveGps = false,
   });
 
-  factory NearbyDriver.fromJson(Map<String, dynamic> json) {
+  factory NearbyDriver.fromJson(Map<String, dynamic> json, double pickupLat, double pickupLng) {
+    final lat = (json['lat'] as num).toDouble();
+    final lng = (json['lng'] as num).toDouble();
+    const rad = math.pi / 180;
+    final dLat = (lat - pickupLat) * rad;
+    final dLng = (lng - pickupLng) * rad;
+    final a = math.pow(math.sin(dLat / 2), 2) + math.cos(pickupLat * rad) *
+        math.cos(lat * rad) * math.pow(math.sin(dLng / 2), 2);
+    final distance = 6371 * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
+    final type = (json['vehicleType'] ?? 'Car').toString();
     return NearbyDriver(
-      id: (json['id'] ?? json['_id'] ?? '').toString(),
-      fullName: (json['fullName'] ?? 'Driver').toString(),
-      phoneNumber: (json['phoneNumber'] ?? '').toString(),
-      profileImage: json['profileImage']?.toString(),
-      rating: (json['rating'] as num?)?.toDouble() ?? 4.8,
-      vehicleType: (json['vehicleType'] ?? 'Sedan').toString(),
-      category: (json['category'] ?? 'Car').toString(),
-      vehicleBrand: (json['vehicleBrand'] ?? '').toString(),
-      vehicleModel: (json['vehicleModel'] ?? '').toString(),
-      registrationNumber: (json['registrationNumber'] ?? '').toString(),
-      lat: (json['lat'] as num?)?.toDouble(),
-      lng: (json['lng'] as num?)?.toDouble(),
+      id: (json['id'] ?? '').toString(),
+      vehicleType: type,
+      category: type.toLowerCase() == 'auto' ? 'Auto' : 'Car',
+      lat: lat,
+      lng: lng,
       heading: (json['heading'] as num?)?.toDouble() ?? 0,
-      distanceKm: (json['distanceKm'] as num?)?.toDouble() ?? 1.5,
-      etaMin: (json['etaMin'] as num?)?.toInt() ?? 4,
-      hasLiveGps: json['hasLiveGps'] == true,
+      distanceKm: distance,
+      etaMin: math.max(2, (distance * 2.5).round()),
     );
   }
 
-  String get displayVehicle => [vehicleBrand, vehicleModel]
-          .where((s) => s.trim().isNotEmpty)
-          .join(' ')
-          .trim()
-          .isEmpty
-      ? vehicleType
-      : [vehicleBrand, vehicleModel]
-          .where((s) => s.trim().isNotEmpty)
-          .join(' ');
+  String get displayVehicle => vehicleType;
 }
 
 class CityVehicleOption {
@@ -234,7 +212,9 @@ class CityRideService {
         final list = body['data']?['drivers'] as List? ?? [];
         return list
             .whereType<Map<String, dynamic>>()
-            .map(NearbyDriver.fromJson)
+            .where((item) => item['id'] is String && item['lat'] is num && item['lng'] is num)
+            .where((item) => item['hasLiveGps'] != false)
+            .map((item) => NearbyDriver.fromJson(item, lat, lng))
             .toList();
       }
       throw _responseException(

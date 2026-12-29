@@ -51,6 +51,21 @@ class _CityRideScreenState extends State<CityRideScreen> {
   String _pickupAddress = 'Detecting your pickup location...';
   LatLng _pickupLatLng = const LatLng(23.0225, 72.5714);
   bool _hasPickup = false;
+  LatLng? _candidatePickup;
+  String _candidateAddress = 'Finding your address...';
+  bool _pickupAddressLoading = true;
+  bool _candidateAddressValid = false;
+  bool _mapDragging = false;
+  bool _locationPermissionGranted = false;
+  String? _locationError;
+  int _geocodeGeneration = 0;
+  int _pickupInteractionGeneration = 0;
+  Timer? _geocodeDebounce;
+  int _nearbyFetchGeneration = 0;
+  BitmapDescriptor? _carIcon;
+  BitmapDescriptor? _autoIcon;
+  final Map<String, LatLng> _animatedDriverPositions = {};
+  Timer? _markerAnimation;
 
   String? _dropAddress;
   LatLng? _dropLatLng;
@@ -104,6 +119,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
   StreamSubscription? _rideCancelledSub;
   StreamSubscription? _statusUpdateSub;
   StreamSubscription? _driverLocationSub;
+  StreamSubscription? _nearbyChangedSub;
 
   @override
   void initState() {
@@ -112,6 +128,8 @@ class _CityRideScreenState extends State<CityRideScreen> {
     _razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS, _handleRazorpaySuccess);
     _razorpay.on(Razorpay.EVENT_PAYMENT_ERROR, _handleRazorpayError);
     _razorpay.on(Razorpay.EVENT_EXTERNAL_WALLET, (_) {});
+
+    _loadVehicleIcons();
 
     _initFlow();
   }
@@ -124,7 +142,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
     if (!mounted) return;
     if (_step == _CityStep.locations) await _detectCurrentPickup();
     if (!mounted) return;
-    _nearbyDriversTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+    _nearbyDriversTimer = Timer.periodic(const Duration(seconds: 10), (_) {
       if (mounted &&
           !_driverEndpointUnavailable &&
           (_step == _CityStep.locations || _step == _CityStep.selectRide)) {
@@ -134,6 +152,11 @@ class _CityRideScreenState extends State<CityRideScreen> {
   }
 
   void _bindSocketListeners() {
+    _nearbyChangedSub = UserSocketService.onNearbyChanged.listen((_) {
+      if (mounted && (_step == _CityStep.locations || _step == _CityStep.selectRide)) {
+        _fetchNearbyDrivers();
+      }
+    });
     _driverAssignedSub = UserSocketService.onDriverAssigned.listen((data) {
       if (!mounted || !_matchesBooking(data)) return;
       _onDriverAssignedPayload(data);
@@ -317,7 +340,8 @@ class _CityRideScreenState extends State<CityRideScreen> {
     _loadRoutePolyline();
   }
 
-  Future<void> _detectCurrentPickup() async {
+  Future<void> _detectCurrentPickup({bool recenter = false}) async {
+    final interaction = _pickupInteractionGeneration;
     try {
       bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
       LocationPermission permission = await Geolocator.checkPermission();
@@ -327,6 +351,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
       if (serviceEnabled &&
           (permission == LocationPermission.always ||
               permission == LocationPermission.whileInUse)) {
+        if (mounted) setState(() => _locationPermissionGranted = true);
         final pos = await Geolocator.getCurrentPosition(
           locationSettings: const LocationSettings(
             accuracy: LocationAccuracy.high,
@@ -334,35 +359,104 @@ class _CityRideScreenState extends State<CityRideScreen> {
           ),
         );
         final latLng = LatLng(pos.latitude, pos.longitude);
-        final addr = await PlacesService.reverseGeocode(latLng);
-        if (!mounted || _hasPickup || _step != _CityStep.locations) return;
+        if (!mounted || (_hasPickup && !recenter) || _step != _CityStep.locations ||
+            (!recenter && interaction != _pickupInteractionGeneration)) return;
         setState(() {
-          _pickupLatLng = latLng;
-          _pickupAddress = addr ??
-              'Current Location (${pos.latitude.toStringAsFixed(3)}, ${pos.longitude.toStringAsFixed(3)})';
-          _hasPickup = true;
+          _candidatePickup = latLng;
+          _candidateAddress = 'Finding your address...';
+          _pickupAddressLoading = true;
+          _candidateAddressValid = false;
+          _locationError = null;
         });
         _mapController?.animateCamera(CameraUpdate.newLatLngZoom(latLng, 14.5));
-        await _fetchNearbyDrivers();
-        if (mounted && _dropLatLng != null && _step == _CityStep.locations) {
-          await _calculateEstimateAndRoute();
-        }
+        _lookupCandidateAddress(latLng);
         return;
       }
+      _locationError = serviceEnabled ? 'Location permission denied. Search for pickup or open settings.'
+          : 'Device location is off. Search for pickup or turn it on.';
     } catch (_) {}
 
     if (!mounted) return;
     if (!_hasPickup) {
       setState(() {
         _pickupAddress = 'Choose your pickup point';
+        _pickupAddressLoading = false;
+        _locationError ??= 'Could not get your location. Search for pickup or try My location.';
       });
     }
+  }
+
+  void _lookupCandidateAddress(LatLng point) {
+    _geocodeDebounce?.cancel();
+    final generation = ++_geocodeGeneration;
+    if (mounted) {
+      setState(() {
+        _candidatePickup = point;
+        _candidateAddress = 'Finding your address...';
+        _pickupAddressLoading = true;
+        _candidateAddressValid = false;
+      });
+    }
+    _geocodeDebounce = Timer(const Duration(milliseconds: 450), () async {
+      try {
+        final address = await PlacesService.reverseGeocode(point);
+        if (!mounted || generation != _geocodeGeneration) return;
+        setState(() {
+          _candidateAddress = address?.isNotEmpty == true ? address! : 'No address found at this point';
+          _pickupAddressLoading = false;
+          _candidateAddressValid = address?.isNotEmpty == true;
+          if (address?.isNotEmpty == true) {
+            _locationError = null;
+            if (!_hasPickup) _pickupAddress = address!;
+          }
+        });
+      } catch (error) {
+        if (!mounted || generation != _geocodeGeneration) return;
+        setState(() {
+          _candidateAddress = error.toString();
+          _pickupAddressLoading = false;
+          _candidateAddressValid = false;
+        });
+      }
+    });
+  }
+
+  Future<void> _confirmPickup() async {
+    final point = _candidatePickup;
+    if (point == null || _pickupAddressLoading || !_candidateAddressValid) return;
+    setState(() {
+      _pickupLatLng = point;
+      _pickupAddress = _candidateAddress;
+      _hasPickup = true;
+      _locationError = null;
+    });
     await _fetchNearbyDrivers();
+    if (mounted && _dropLatLng != null) {
+      await _calculateEstimateAndRoute();
+    }
+  }
+
+  Future<void> _loadVehicleIcons() async {
+    try {
+      final icons = await Future.wait([
+        BitmapDescriptor.asset(const ImageConfiguration(),
+            'assets/images/map_vehicles/car_top.png', width: 64, height: 64),
+        BitmapDescriptor.asset(const ImageConfiguration(),
+            'assets/images/map_vehicles/auto_top.png', width: 64, height: 64),
+      ]);
+      if (mounted) {
+        setState(() {
+          _carIcon = icons[0];
+          _autoIcon = icons[1];
+        });
+      }
+    } catch (_) {}
   }
 
   Future<void> _fetchNearbyDrivers({bool force = false}) async {
     if (!_hasPickup || (_driverEndpointUnavailable && !force)) return;
     if (!mounted) return;
+    final generation = ++_nearbyFetchGeneration;
     setState(() {
       _loadingDrivers = true;
       _driverLoadError = null;
@@ -371,8 +465,10 @@ class _CityRideScreenState extends State<CityRideScreen> {
       final drivers = await CityRideService.getNearbyDrivers(
         lat: _pickupLatLng.latitude,
         lng: _pickupLatLng.longitude,
+        vehicleType: _step == _CityStep.selectRide ? _selectedVehicleId : 'all',
+        radiusKm: 20,
       );
-      if (!mounted) return;
+      if (!mounted || generation != _nearbyFetchGeneration) return;
       setState(() {
         _nearbyDrivers = drivers;
         _loadingDrivers = false;
@@ -382,8 +478,9 @@ class _CityRideScreenState extends State<CityRideScreen> {
           _selectedDriverId = null;
         }
       });
+      _animateNearbyDrivers(drivers);
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || generation != _nearbyFetchGeneration) return;
       final missingEndpoint =
           error is CityRideServiceException && error.statusCode == 404;
       setState(() {
@@ -394,7 +491,36 @@ class _CityRideScreenState extends State<CityRideScreen> {
             ? 'Live driver availability is unavailable right now.'
             : 'Could not load nearby drivers: $error';
       });
+      _markerAnimation?.cancel();
+      _animatedDriverPositions.clear();
     }
+  }
+
+  void _animateNearbyDrivers(List<NearbyDriver> drivers) {
+    _markerAnimation?.cancel();
+    final old = Map<String, LatLng>.from(_animatedDriverPositions);
+    final targets = {for (final driver in drivers)
+      driver.id: LatLng(driver.lat, driver.lng)};
+    _animatedDriverPositions.removeWhere((id, _) => !targets.containsKey(id));
+    for (final entry in targets.entries) {
+      _animatedDriverPositions.putIfAbsent(entry.key, () => entry.value);
+    }
+    var frame = 0;
+    _markerAnimation = Timer.periodic(const Duration(milliseconds: 50), (timer) {
+      if (!mounted) { timer.cancel(); return; }
+      frame++;
+      final t = (frame / 12).clamp(0.0, 1.0);
+      setState(() {
+        for (final entry in targets.entries) {
+          final start = old[entry.key] ?? entry.value;
+          _animatedDriverPositions[entry.key] = LatLng(
+            start.latitude + (entry.value.latitude - start.latitude) * t,
+            start.longitude + (entry.value.longitude - start.longitude) * t,
+          );
+        }
+      });
+      if (frame >= 12) timer.cancel();
+    });
   }
 
   Future<void> _pickLocation({required bool isPickup}) async {
@@ -402,6 +528,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
       context,
       initialQuery: isPickup ? '' : (_dropAddress ?? ''),
       hintText: isPickup ? 'Enter pickup point' : 'Enter nearby drop point',
+      locationBias: _hasPickup ? _pickupLatLng : _candidatePickup,
     );
     if (result == null || !mounted) return;
     final opposite = isPickup ? _dropLatLng : (_hasPickup ? _pickupLatLng : null);
@@ -414,8 +541,14 @@ class _CityRideScreenState extends State<CityRideScreen> {
 
     setState(() {
       if (isPickup) {
+        _geocodeDebounce?.cancel();
+        _geocodeGeneration++;
         _pickupAddress = result.address;
         _pickupLatLng = result.latLng;
+        _candidatePickup = result.latLng;
+        _candidateAddress = result.address;
+        _pickupAddressLoading = false;
+        _candidateAddressValid = true;
         _hasPickup = true;
       } else {
         _dropAddress = result.address;
@@ -452,6 +585,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
       _estimateFallbackMessage = null;
       _step = _CityStep.selectRide;
     });
+    _fetchNearbyDrivers();
 
     try {
       final routeFuture = DirectionsService.fetchRoute(
@@ -637,6 +771,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
       _selectedVehicleId = matchingOption?.id ??
           (options.isNotEmpty ? options.first.id : 'Auto');
     });
+    _fetchNearbyDrivers();
   }
 
   Future<void> _bookCityRide() async {
@@ -1096,6 +1231,9 @@ class _CityRideScreenState extends State<CityRideScreen> {
 
   @override
   void dispose() {
+    _geocodeDebounce?.cancel();
+    _markerAnimation?.cancel();
+    _nearbyChangedSub?.cancel();
     _nearbyDriversTimer?.cancel();
     _stopRidePolling();
     _driverAssignedSub?.cancel();
@@ -1116,7 +1254,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
   Set<Marker> _buildMarkers() {
     final markers = <Marker>{};
 
-    if (_hasPickup) {
+    if (_hasPickup && _step != _CityStep.locations) {
       markers.add(
         Marker(
           markerId: const MarkerId('pickup'),
@@ -1144,21 +1282,18 @@ class _CityRideScreenState extends State<CityRideScreen> {
         _step == _CityStep.selectRide ||
         _step == _CityStep.searching) {
       for (final d in _nearbyDrivers) {
-        if (d.lat == null || d.lng == null) continue;
         final isSelected = _selectedDriverId == d.id;
         markers.add(
           Marker(
             markerId: MarkerId('driver_${d.id}'),
-            position: LatLng(d.lat!, d.lng!),
-            icon: BitmapDescriptor.defaultMarkerWithHue(
-              isSelected
-                  ? BitmapDescriptor.hueYellow
-                  : (d.category == 'Auto'
-                      ? BitmapDescriptor.hueOrange
-                      : BitmapDescriptor.hueAzure),
-            ),
+            position: _animatedDriverPositions[d.id] ?? LatLng(d.lat, d.lng),
+            icon: d.category == 'Auto' ? (_autoIcon ?? BitmapDescriptor.defaultMarker)
+                : (_carIcon ?? BitmapDescriptor.defaultMarker),
+            rotation: d.heading,
+            flat: true,
+            anchor: const Offset(0.5, 0.5),
             infoWindow: InfoWindow(
-              title: '${d.fullName} · ${d.displayVehicle}',
+              title: '${d.displayVehicle}${isSelected ? ' · Selected' : ''}',
               snippet:
                   '${d.distanceKm} km away (${d.etaMin} min) · Tap to select',
               onTap: () => _selectDriver(d),
@@ -1222,17 +1357,64 @@ class _CityRideScreenState extends State<CityRideScreen> {
                 target: _pickupLatLng,
                 zoom: 14.5,
               ),
-              myLocationEnabled: true,
+              myLocationEnabled: _locationPermissionGranted,
               myLocationButtonEnabled: false,
               zoomControlsEnabled: false,
               markers: _buildMarkers(),
               polylines: _buildPolylines(),
               onMapCreated: (c) {
                 _mapController = c;
+                if (_step == _CityStep.locations && _candidatePickup != null) {
+                  c.animateCamera(CameraUpdate.newLatLngZoom(_candidatePickup!, 14.5));
+                }
                 if (_dropLatLng != null) _fitActiveRoute();
+              },
+              onCameraMoveStarted: () {
+                if (_step != _CityStep.locations) return;
+                _pickupInteractionGeneration++;
+                _geocodeDebounce?.cancel();
+                _geocodeGeneration++;
+                setState(() {
+                  _mapDragging = true;
+                  _pickupAddressLoading = true;
+                  _candidateAddressValid = false;
+                  _candidateAddress = 'Finding your address...';
+                });
+              },
+              onCameraMove: (camera) {
+                if (_step == _CityStep.locations) _candidatePickup = camera.target;
+              },
+              onCameraIdle: () {
+                if (_step != _CityStep.locations) return;
+                setState(() => _mapDragging = false);
+                if (_candidatePickup != null) _lookupCandidateAddress(_candidatePickup!);
               },
             ),
           ),
+
+          if (_step == _CityStep.locations)
+            Positioned(
+              top: MediaQuery.of(context).size.height * 0.23 - 44,
+              left: 0, right: 0,
+              child: IgnorePointer(child: AnimatedSlide(
+                duration: const Duration(milliseconds: 140),
+                offset: _mapDragging ? const Offset(0, -0.35) : Offset.zero,
+                child: const Icon(Icons.location_pin, size: 50, color: AppColors.primaryGold),
+              )),
+            ),
+
+          if (_step == _CityStep.locations)
+            Positioned(
+              top: MediaQuery.of(context).padding.top + 80,
+              right: 16,
+              child: FloatingActionButton.small(
+                heroTag: 'city_my_location',
+                backgroundColor: Colors.white,
+                tooltip: 'My location',
+                onPressed: () => _detectCurrentPickup(recenter: true),
+                child: const Icon(Icons.my_location_rounded, color: Colors.black87),
+              ),
+            ),
 
           // Top Floating Bar
           Positioned(
@@ -1399,6 +1581,37 @@ class _CityRideScreenState extends State<CityRideScreen> {
         ),
         const SizedBox(height: 16),
 
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: colors.surface,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: colors.divider),
+          ),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('SET PICKUP ON MAP', style: AppTextStyles.caption.copyWith(
+                color: colors.textSecondary, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 6),
+            Text(_candidateAddress, maxLines: 2, overflow: TextOverflow.ellipsis,
+                style: AppTextStyles.body.copyWith(color: colors.textPrimary)),
+            if (_pickupAddressLoading)
+              const Padding(padding: EdgeInsets.only(top: 8),
+                  child: Text('Loading address…', style: TextStyle(fontSize: 12))),
+            if (_locationError != null)
+              Padding(padding: const EdgeInsets.only(top: 6),
+                  child: Text(_locationError!, style: const TextStyle(
+                      fontSize: 12, color: AppColors.error))),
+            const SizedBox(height: 10),
+            SizedBox(width: double.infinity, child: FilledButton(
+              onPressed: _candidatePickup != null && !_pickupAddressLoading &&
+                  _candidateAddressValid ? _confirmPickup : null,
+              child: const Text('Confirm pickup'),
+            )),
+          ]),
+        ),
+        const SizedBox(height: 12),
+
         // Pickup Tile
         _locationField(
           icon: Icons.circle,
@@ -1482,7 +1695,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
               borderRadius: BorderRadius.circular(14),
             ),
             child: const Text(
-              'No online drivers right around your pickup yet. Enter drop location to check availability.',
+              'No drivers nearby',
               style: TextStyle(fontSize: 13, color: Colors.black54),
             ),
           )
@@ -1503,11 +1716,6 @@ class _CityRideScreenState extends State<CityRideScreen> {
                     } else {
                       _selectDriver(d);
                     }
-                    if (d.lat != null && d.lng != null) {
-                      _mapController?.animateCamera(
-                        CameraUpdate.newLatLngZoom(LatLng(d.lat!, d.lng!), 15),
-                      );
-                    }
                   },
                   child: Container(
                     width: 190,
@@ -1526,7 +1734,8 @@ class _CityRideScreenState extends State<CityRideScreen> {
                     ),
                     child: Row(
                       children: [
-                        DriverAvatar(d.profileImage, size: 36),
+                        Icon(d.category == 'Auto' ? Icons.electric_rickshaw_rounded
+                            : Icons.directions_car_rounded, size: 30),
                         const SizedBox(width: 10),
                         Expanded(
                           child: Column(
@@ -1534,7 +1743,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                d.fullName,
+                                'Nearby ${d.category.toLowerCase()}',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
@@ -1552,7 +1761,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
                                 ),
                               ),
                               Text(
-                                '${d.distanceKm} km · ★ ${d.rating}',
+                              '${d.distanceKm.toStringAsFixed(1)} km away',
                                 style: const TextStyle(
                                   fontSize: 11,
                                   fontWeight: FontWeight.w600,
@@ -1658,6 +1867,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
                   _selectedVehicleId = options.first.id;
                 }
               });
+              _fetchNearbyDrivers();
             },
           ),
           const SizedBox(height: 12),
@@ -1691,7 +1901,10 @@ class _CityRideScreenState extends State<CityRideScreen> {
           // Filtered vehicle cards keep Auto and car choices easy to compare.
           for (final v in categoryVehicles)
             InkWell(
-              onTap: () => setState(() => _selectedVehicleId = v.id),
+              onTap: () {
+                setState(() => _selectedVehicleId = v.id);
+                _fetchNearbyDrivers();
+              },
               borderRadius: BorderRadius.circular(16),
               child: Container(
                 margin: const EdgeInsets.only(bottom: 10),
@@ -1834,6 +2047,10 @@ class _CityRideScreenState extends State<CityRideScreen> {
                 ),
               ),
             ),
+          if (_nearbyDrivers.isEmpty && _driverLoadError == null)
+            Padding(padding: const EdgeInsets.only(bottom: 8),
+              child: Text('No drivers nearby',
+                style: TextStyle(color: colors.textSecondary, fontSize: 12))),
           SizedBox(
             height: 76,
             child: ListView(
@@ -1898,9 +2115,10 @@ class _CityRideScreenState extends State<CityRideScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Row(children: [
-                            DriverAvatar(d.profileImage, size: 18),
+                            Icon(d.category == 'Auto' ? Icons.electric_rickshaw_rounded
+                                : Icons.directions_car_rounded, size: 18),
                             const SizedBox(width: 5),
-                            Expanded(child: Text(d.fullName, maxLines: 1,
+                            Expanded(child: Text('Nearby ${d.category.toLowerCase()}', maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13))),
                           ]),
@@ -1912,7 +2130,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
                                 fontSize: 11, color: Colors.black54),
                           ),
                           Text(
-                            '${d.distanceKm} km · ${d.registrationNumber}',
+                            '${d.distanceKm.toStringAsFixed(1)} km away',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -1968,7 +2186,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
             label: _isSubmitting
                 ? 'Requesting...'
                 : (selectedDriver != null
-                    ? 'Request ${selectedDriver.fullName} · ₹${vehicle.fare}'
+                    ? 'Request selected ${selectedDriver.category.toLowerCase()} · ₹${vehicle.fare}'
                     : 'Book ${vehicle.name} · ₹${vehicle.fare} (₹0 Advance)'),
             onPressed: _isSubmitting || categoryVehicles.isEmpty || !_hasPickup
                 ? null

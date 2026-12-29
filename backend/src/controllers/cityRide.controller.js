@@ -5,6 +5,7 @@ const Customer = require('../models/Customer.model');
 const Driver = require('../models/Driver.model');
 const VehicleType = require('../models/VehicleType.model');
 const mapsService = require('../services/maps.service');
+const { nearbyDrivers, resolveTemporaryId, validPoint } = require('../services/nearbyDrivers.service');
 const {
   generateBookingId,
   addTimelineEntry,
@@ -28,6 +29,15 @@ const {
 const getBookingQuery = (idParam) => {
   const isObjectId = /^[a-fA-F0-9]{24}$/.test(idParam);
   return isObjectId ? { _id: idParam } : { bookingId: idParam };
+};
+
+const customerCityRide = ride => {
+  if (!ride) return null;
+  const data = typeof ride.toObject === 'function' ? ride.toObject() : { ...ride };
+  delete data.targetDriver;
+  delete data.offeredDrivers;
+  delete data.rejectedDrivers;
+  return data;
 };
 
 const haversineKm = (lat1, lng1, lat2, lng2) => {
@@ -119,80 +129,18 @@ const computeCityFares = async (distanceKm) => {
  */
 const getNearbyDrivers = asyncHandler(async (req, res) => {
   const { lat, lng, radiusKm = 20, vehicleType } = req.query;
-  const userLat = lat != null ? parseFloat(lat) : null;
-  const userLng = lng != null ? parseFloat(lng) : null;
-  const maxRadius = parseFloat(radiusKm) || 20;
-
-  const onlineDrivers = await Driver.find({
-    driverStatus: DRIVER_STATUS.APPROVED,
-    onlineStatus: ONLINE_STATUS.ONLINE,
-    availabilityStatus: AVAILABILITY_STATUS.AVAILABLE,
-    isActive: true,
-  })
-    .select('fullName phoneNumber profileImage vehicle currentLocation address')
-    .lean();
-
-  const filterNormalised = vehicleType ? normaliseVehicleType(vehicleType).toLowerCase() : null;
-
-  const formatted = [];
-  onlineDrivers.forEach((d, idx) => {
-    const rawType = d.vehicle?.type || 'Sedan';
-    const normType = normaliseVehicleType(rawType);
-    if (filterNormalised && filterNormalised !== 'all') {
-      if (filterNormalised === 'car') {
-        if (normType.toLowerCase() === 'auto') return;
-      } else if (normType.toLowerCase() !== filterNormalised) {
-        return;
-      }
-    }
-
-    const hasLiveGps = Boolean(d.currentLocation?.lat != null && d.currentLocation?.lng != null);
-    let dLat = hasLiveGps ? Number(d.currentLocation.lat) : null;
-    let dLng = hasLiveGps ? Number(d.currentLocation.lng) : null;
-    let distKm = 1.5;
-
-    if (userLat != null && userLng != null) {
-      if (hasLiveGps) {
-        distKm = Number(haversineKm(userLat, userLng, dLat, dLng).toFixed(2));
-        if (distKm > maxRadius) return;
-      } else {
-        // Place online driver without recent GPS slightly near pickup so testing without hardware GPS still works
-        const angle = ((idx * 137.5) % 360) * (Math.PI / 180);
-        const offsetDeg = 0.008 + (idx % 4) * 0.004;
-        dLat = userLat + Math.cos(angle) * offsetDeg;
-        dLng = userLng + Math.sin(angle) * offsetDeg;
-        distKm = Number(haversineKm(userLat, userLng, dLat, dLng).toFixed(2));
-      }
-    }
-
-    const etaMin = Math.max(2, Math.round(distKm * 2.5));
-    const category = normType.toLowerCase() === 'auto' ? 'Auto' : 'Car';
-
-    formatted.push({
-      id: d._id.toString(),
-      fullName: d.fullName,
-      phoneNumber: d.phoneNumber,
-      profileImage: d.profileImage || null,
-      rating: 4.8,
-      vehicleType: normType,
-      rawVehicleType: rawType,
-      category,
-      vehicleBrand: d.vehicle?.brand || (category === 'Auto' ? 'Bajaj' : 'Maruti'),
-      vehicleModel: d.vehicle?.model || normType,
-      registrationNumber: d.vehicle?.registrationNumber || 'GJ 01 XX 0000',
-      lat: dLat,
-      lng: dLng,
-      heading: d.currentLocation?.heading || 0,
-      distanceKm: distKm,
-      etaMin,
-      hasLiveGps,
-    });
+  const userLat = Number(lat);
+  const userLng = Number(lng);
+  if (!validPoint(userLat, userLng)) throw ApiError.badRequest('Valid lat and lng are required');
+  const radius = Math.min(25, Math.max(1, Number(radiusKm) || 20));
+  const formatted = await nearbyDrivers({
+    lat: userLat, lng: userLng, radiusKm: radius,
+    vehicleType, customerId: req.user._id,
   });
 
-  formatted.sort((a, b) => a.distanceKm - b.distanceKm);
-
   return sendSuccess(res, 200, 'Nearby drivers fetched', {
-    drivers: formatted,
+    drivers: formatted.map(({ id, lat, lng, heading, vehicleType }) =>
+      ({ id, lat, lng, heading, vehicleType })),
     count: formatted.length,
   });
 });
@@ -284,6 +232,15 @@ const bookCityRide = asyncHandler(async (req, res) => {
   const pLng = pickupLng != null ? Number(pickupLng) : null;
   const dLat = destinationLat != null ? Number(destinationLat) : null;
   const dLng = destinationLng != null ? Number(destinationLng) : null;
+  if (!validPoint(pLat, pLng) || !validPoint(dLat, dLng)) {
+    throw ApiError.badRequest('Valid pickup and destination coordinates are required');
+  }
+  const targetDriverId = selectedDriverId
+    ? await resolveTemporaryId({ id: selectedDriverId, customerId, lat: pLat,
+      lng: pLng, vehicleType }) : null;
+  if (selectedDriverId && !targetDriverId) {
+    throw ApiError.badRequest('Selected driver is no longer available. Refresh nearby drivers.');
+  }
 
   let distKm = Number(estimatedDistance || 0);
   let durMin = Number(estimatedDuration || 0);
@@ -351,7 +308,7 @@ const bookCityRide = asyncHandler(async (req, res) => {
     paymentStatus: PAYMENT_STATUS.PENDING,
     rideStatus: RIDE_STATUS.SEARCHING_DRIVER,
     rideOtp,
-    targetDriver: selectedDriverId || null,
+    targetDriver: targetDriverId,
     pickupLat: pLat,
     pickupLng: pLng,
     destinationLat: dLat,
@@ -362,15 +319,15 @@ const bookCityRide = asyncHandler(async (req, res) => {
     booking._id,
     'City Ride Requested',
     customerId,
-    selectedDriverId
-      ? `Customer requested city ride (${matchedTier.name}) with selected driver ${selectedDriverId}`
+    targetDriverId
+      ? `Customer requested city ride (${matchedTier.name}) with selected driver ${targetDriverId}`
       : `Customer requested city ride (${matchedTier.name}) nearby`
   );
 
   // Save in-app notification for targeted driver if selected
-  if (selectedDriverId) {
+  if (targetDriverId) {
     sendNotification({
-      userId: selectedDriverId,
+      userId: targetDriverId,
       userType: 'Driver',
       title: 'New City Ride Request!',
       message: `Pickup: ${pickupAddress} → ${dropAddress} (₹${finalCityFare})`,
@@ -390,7 +347,7 @@ const bookCityRide = asyncHandler(async (req, res) => {
     console.error('City ride broadcast error:', err)
   );
 
-  return sendSuccess(res, 201, 'City ride requested successfully', { booking });
+  return sendSuccess(res, 201, 'City ride requested successfully', { booking: customerCityRide(booking) });
 });
 
 /**
@@ -422,7 +379,7 @@ const getCurrentCityRide = asyncHandler(async (req, res) => {
     .populate('driver', 'fullName phoneNumber profileImage vehicle currentLocation rating')
     .populate('customer', 'fullName phoneNumber ridePin');
 
-  return sendSuccess(res, 200, 'Current city ride fetched', { ride });
+  return sendSuccess(res, 200, 'Current city ride fetched', { ride: customerCityRide(ride) });
 });
 
 /**
@@ -440,12 +397,19 @@ const selectCityDriver = asyncHandler(async (req, res) => {
     throw ApiError.badRequest(`Cannot change driver in status ${booking.rideStatus}`);
   }
 
-  booking.targetDriver = driverId || null;
+  const targetDriverId = driverId ? await resolveTemporaryId({
+    id: driverId, customerId, lat: Number(booking.pickupLat),
+    lng: Number(booking.pickupLng), vehicleType: booking.vehicleType,
+  }) : null;
+  if (driverId && !targetDriverId) {
+    throw ApiError.badRequest('Selected driver is no longer available. Refresh nearby drivers.');
+  }
+  booking.targetDriver = targetDriverId;
   await booking.save();
 
-  if (driverId) {
+  if (targetDriverId) {
     sendNotification({
-      userId: driverId,
+      userId: targetDriverId,
       userType: 'Driver',
       title: 'New City Ride Request!',
       message: `Pickup: ${booking.pickupAddress} → ${booking.dropAddress} (₹${booking.estimatedFare})`,
@@ -458,7 +422,7 @@ const selectCityDriver = asyncHandler(async (req, res) => {
   );
 
   return sendSuccess(res, 200, driverId ? 'Request sent to selected driver' : 'Broadcasted to nearby drivers', {
-    booking,
+    booking: customerCityRide(booking),
   });
 });
 

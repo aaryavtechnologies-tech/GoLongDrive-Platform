@@ -2,6 +2,7 @@
 // Socket.io — handles driver & customer real-time connections.
 
 const { Server } = require('socket.io');
+let nearbyRefreshPending = false;
 const logger = require('../utils/logger');
 const { verifyAccessToken } = require('../services/auth.service');
 const { ROLES } = require('../utils/constants');
@@ -45,6 +46,7 @@ const initSocket = (httpServer) => {
 
   io.on('connection', (socket) => {
     const { id, role } = socket.data.account;
+    if (role === ROLES.CUSTOMER) socket.join('customer:nearby');
     if (role === ROLES.ADMIN) socket.join('admin:bookings');
     logger.info(`🔌  Socket connected: ${socket.id}`);
 
@@ -91,6 +93,7 @@ const initSocket = (httpServer) => {
             updatedAt: new Date(),
           },
         });
+        notifyNearbyChanged();
       } catch (err) {
         logger.warn(`driver:update_location DB error: ${err.message}`);
       }
@@ -126,7 +129,7 @@ const initSocket = (httpServer) => {
             heading: Number(heading) || 0,
             updatedAt: new Date(),
           },
-        }).catch(() => {});
+        }).then(notifyNearbyChanged).catch(() => {});
       }
 
       if (customerId) {
@@ -175,6 +178,15 @@ const getIO = () => {
   return io;
 };
 
+const notifyNearbyChanged = () => {
+  if (!io || nearbyRefreshPending) return;
+  nearbyRefreshPending = true;
+  setTimeout(() => {
+    nearbyRefreshPending = false;
+    io.to('customer:nearby').emit('nearby:changed');
+  }, 800);
+};
+
 /**
  * Get the socket ID for a specific driver
  * @param {string|ObjectId} driverId
@@ -209,4 +221,4 @@ const emitCityRideRequest = (driverSocketId, booking) => {
   }
 };
 
-module.exports = { initSocket, getIO, getDriverSocket, getCustomerSocket, emitCityRideRequest };
+module.exports = { initSocket, getIO, getDriverSocket, getCustomerSocket, emitCityRideRequest, notifyNearbyChanged };

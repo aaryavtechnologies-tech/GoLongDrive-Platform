@@ -9,9 +9,23 @@ const ApiError = require('../utils/ApiError');
  * GET /api/v1/maps/autocomplete
  */
 router.get('/autocomplete', asyncHandler(async (req, res) => {
-  const { input } = req.query;
+  const { input, lat, lng, sessionToken } = req.query;
   if (!input) throw ApiError.badRequest('Input query parameter is required');
-  const suggestions = await mapsService.autocomplete(input);
+  const latitude = lat == null ? undefined : Number(lat);
+  const longitude = lng == null ? undefined : Number(lng);
+  if ((lat != null || lng != null) && (!Number.isFinite(latitude) || !Number.isFinite(longitude) ||
+    latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180)) {
+    throw ApiError.badRequest('Valid lat and lng are required');
+  }
+  if (sessionToken && !/^[a-f0-9-]{16,64}$/i.test(sessionToken)) {
+    throw ApiError.badRequest('Invalid session token');
+  }
+  let suggestions;
+  try {
+    suggestions = await mapsService.autocomplete(input, { lat: latitude, lng: longitude, sessionToken });
+  } catch (error) {
+    throw new ApiError(503, `Place search unavailable: ${error.message}`);
+  }
   return sendSuccess(res, 200, 'Suggestions retrieved', { suggestions });
 }));
 
@@ -19,9 +33,14 @@ router.get('/autocomplete', asyncHandler(async (req, res) => {
  * GET /api/v1/maps/details
  */
 router.get('/details', asyncHandler(async (req, res) => {
-  const { placeId } = req.query;
+  const { placeId, sessionToken } = req.query;
   if (!placeId) throw ApiError.badRequest('placeId query parameter is required');
-  const details = await mapsService.placeDetails(placeId);
+  let details;
+  try {
+    details = await mapsService.placeDetails(placeId, sessionToken);
+  } catch (error) {
+    throw new ApiError(503, `Place details unavailable: ${error.message}`);
+  }
   return sendSuccess(res, 200, 'Place details retrieved', details);
 }));
 
@@ -40,8 +59,15 @@ router.get('/geocode', asyncHandler(async (req, res) => {
  */
 router.get('/reverse-geocode', asyncHandler(async (req, res) => {
   const { lat, lng } = req.query;
-  if (!lat || !lng) throw ApiError.badRequest('lat and lng query parameters are required');
-  const address = await mapsService.reverseGeocode(parseFloat(lat), parseFloat(lng));
+  if (!lat || !lng || !Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng))) {
+    throw ApiError.badRequest('Valid lat and lng query parameters are required');
+  }
+  let address;
+  try {
+    address = await mapsService.reverseGeocode(Number(lat), Number(lng));
+  } catch (error) {
+    throw new ApiError(503, `Address lookup unavailable: ${error.message}`);
+  }
   return sendSuccess(res, 200, 'Address reverse geocoded', { address });
 }));
 

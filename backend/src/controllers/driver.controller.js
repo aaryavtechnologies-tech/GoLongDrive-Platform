@@ -114,6 +114,7 @@ const logout = asyncHandler(async (req, res) => {
     refreshToken: null,
     onlineStatus: 'offline',
   });
+  require('../config/socket').notifyNearbyChanged();
   res.clearCookie('refreshToken');
   return sendSuccess(res, 200, 'Logged out successfully');
 });
@@ -398,6 +399,7 @@ const updateLocation = asyncHandler(async (req, res) => {
     },
     { new: true }
   ).select('currentLocation onlineStatus availabilityStatus');
+  require('../config/socket').notifyNearbyChanged();
 
   return sendSuccess(res, 200, 'Location updated', { currentLocation: driver?.currentLocation });
 });

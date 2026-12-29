@@ -1,12 +1,17 @@
 // lib/screens/booking/location_search_sheet.dart
 import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text_styles.dart';
 import '../../core/data/places_service.dart';
+import '../../core/services/auth_service.dart';
 
 class LocationSearchResult {
   final String address;
@@ -18,11 +23,13 @@ class LocationSearchResult {
 class LocationSearchSheet extends StatefulWidget {
   final String initialQuery;
   final String hintText;
+  final LatLng? locationBias;
 
   const LocationSearchSheet({
     super.key,
     this.initialQuery = '',
     this.hintText = 'Where are you going?',
+    this.locationBias,
   });
 
   @override
@@ -37,21 +44,20 @@ class _LocationSearchSheetState extends State<LocationSearchSheet> {
   bool _isSearching = false;
   String? _errorMsg;
   Timer? _debounce;
-
-
-  final List<PlaceSuggestion> _popularDestinations = const [
-    PlaceSuggestion(placeId: 'ChIJbZJhwcCEWDkRmi0oV9ZzKIM', mainText: 'Ahmedabad', secondaryText: 'Gujarat, India'),
-    PlaceSuggestion(placeId: 'ChIJwe1EZjDG5zsRaYxkjY_tpF0', mainText: 'Mumbai', secondaryText: 'Maharashtra, India'),
-    PlaceSuggestion(placeId: 'ChIJT4D0UDBz4TsRPN24GfQ57xU', mainText: 'Surat', secondaryText: 'Gujarat, India'),
-    PlaceSuggestion(placeId: 'ChIJ5w-2wD_qXDkRxuFf3g6X_eU', mainText: 'Vadodara', secondaryText: 'Gujarat, India'),
-    PlaceSuggestion(placeId: 'ChIJe4M5a-6xZzkRi2o_i-fQcK4', mainText: 'Udaipur', secondaryText: 'Rajasthan, India'),
-  ];
+  final String _sessionToken = List.generate(32,
+      (_) => Random.secure().nextInt(16).toRadixString(16)).join();
+  int _queryGeneration = 0;
+  List<PlaceSuggestion> _recent = [];
+  String? _locationNotice;
+  bool _gpsOff = false;
 
   @override
   void initState() {
     super.initState();
     _controller = TextEditingController(text: widget.initialQuery);
     _focusNode.requestFocus();
+    _loadRecent();
+    _checkLocation();
     if (widget.initialQuery.isNotEmpty) {
       _onQueryChanged(widget.initialQuery);
     }
@@ -60,6 +66,7 @@ class _LocationSearchSheetState extends State<LocationSearchSheet> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _queryGeneration++;
     _controller.dispose();
     _focusNode.dispose();
     super.dispose();
@@ -67,13 +74,20 @@ class _LocationSearchSheetState extends State<LocationSearchSheet> {
 
   void _onQueryChanged(String query) {
     _debounce?.cancel();
+    final generation = ++_queryGeneration;
     if (query.trim().isEmpty) {
       setState(() {
         _suggestions = [];
         _errorMsg = null;
+        _isSearching = false;
       });
       return;
     }
+    setState(() {
+      _suggestions = [];
+      _errorMsg = null;
+      _isSearching = true;
+    });
     
     _debounce = Timer(const Duration(milliseconds: 400), () async {
       setState(() {
@@ -81,36 +95,88 @@ class _LocationSearchSheetState extends State<LocationSearchSheet> {
         _errorMsg = null;
       });
       
-      final results = await PlacesService.autocomplete(query);
-      
-      if (!mounted) return;
-      setState(() {
-        _suggestions = results;
-        _isSearching = false;
-        if (results.isEmpty) {
-          _errorMsg = 'No places found for "$query"';
-        }
-      });
+      try {
+        final results = await PlacesService.autocomplete(query,
+            bias: widget.locationBias, sessionToken: _sessionToken);
+        if (!mounted || generation != _queryGeneration) return;
+        setState(() {
+          _suggestions = results;
+          _isSearching = false;
+          _errorMsg = results.isEmpty ? 'No places found for "$query"' : null;
+        });
+      } catch (error) {
+        if (!mounted || generation != _queryGeneration) return;
+        setState(() {
+          _suggestions = [];
+          _isSearching = false;
+          _errorMsg = error.toString();
+        });
+      }
     });
   }
 
   Future<void> _onSuggestionTap(PlaceSuggestion suggestion) async {
+    _debounce?.cancel();
+    _queryGeneration++;
     setState(() => _isSearching = true);
-    final resolved = await PlacesService.placeDetails(suggestion.placeId);
+    ResolvedPlace? resolved;
+    try {
+      resolved = await PlacesService.placeDetails(suggestion.placeId,
+          sessionToken: _sessionToken);
+    } catch (error) {
+      if (mounted) setState(() => _errorMsg = error.toString());
+    }
     if (!mounted) return;
     setState(() => _isSearching = false);
 
     if (resolved == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("Couldn't load place details. Please try again.")),
-      );
       return;
     }
+    _saveRecent(suggestion);
 
     Navigator.of(context).pop(LocationSearchResult(
       address: resolved.address.isNotEmpty ? resolved.address : suggestion.fullText,
       latLng: resolved.latLng,
     ));
+  }
+
+  Future<void> _loadRecent() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(await _recentKey());
+    if (raw == null) return;
+    try {
+      final items = (jsonDecode(raw) as List).whereType<Map>().map((item) =>
+          PlaceSuggestion(placeId: item['id'].toString(),
+              mainText: item['name'].toString(),
+              secondaryText: item['address'].toString())).toList();
+      if (mounted) setState(() => _recent = items);
+    } catch (_) {}
+  }
+
+  Future<void> _saveRecent(PlaceSuggestion suggestion) async {
+    final items = [suggestion,
+      ..._recent.where((item) => item.placeId != suggestion.placeId)].take(5).toList();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(await _recentKey(), jsonEncode(items.map((item) => {
+      'id': item.placeId, 'name': item.mainText, 'address': item.secondaryText,
+    }).toList()));
+  }
+
+  Future<String> _recentKey() async =>
+      'recent_places_v1_${await AuthService.getUserId() ?? 'guest'}';
+
+  Future<void> _checkLocation() async {
+    if (widget.locationBias != null) return;
+    final enabled = await Geolocator.isLocationServiceEnabled();
+    final permission = await Geolocator.checkPermission();
+    if (!mounted) return;
+    if (!enabled || permission == LocationPermission.denied ||
+        permission == LocationPermission.deniedForever) {
+      _gpsOff = !enabled;
+      setState(() => _locationNotice = enabled
+          ? 'Location permission is off. Search still works, but nearby results may be less relevant.'
+          : 'Device location is off. Search still works, but nearby results may be less relevant.');
+    }
   }
 
 
@@ -210,7 +276,15 @@ class _LocationSearchSheetState extends State<LocationSearchSheet> {
 
 
                   // Initial State: Popular/Recent Destinations
-                  if (!hasQuery && _popularDestinations.isNotEmpty) ...[
+                  if (_locationNotice != null)
+                    ListTile(
+                      leading: Icon(Icons.location_off_outlined, color: colors.textSecondary),
+                      title: Text(_locationNotice!, style: AppTextStyles.caption),
+                      trailing: TextButton(onPressed: _gpsOff
+                          ? Geolocator.openLocationSettings : Geolocator.openAppSettings,
+                          child: const Text('Settings')),
+                    ),
+                  if (!hasQuery && _recent.isNotEmpty) ...[
                     Padding(
                       padding: const EdgeInsets.only(bottom: 16, left: 8),
                       child: Text(
@@ -221,8 +295,12 @@ class _LocationSearchSheetState extends State<LocationSearchSheet> {
                         ),
                       ),
                     ),
-                    ..._popularDestinations.map((p) => _buildSuggestionTile(p, colors)),
+                    ..._recent.map((p) => _buildSuggestionTile(p, colors)),
                   ],
+                  if (!hasQuery && _recent.isEmpty)
+                    Padding(padding: const EdgeInsets.all(16),
+                      child: Text('Search for a pickup or destination',
+                        style: AppTextStyles.bodySecondary.copyWith(color: colors.textSecondary))),
 
                   // Search Results
                   if (hasQuery && _suggestions.isNotEmpty)
@@ -245,6 +323,14 @@ class _LocationSearchSheetState extends State<LocationSearchSheet> {
                 ],
               ),
             ),
+            if (hasQuery && _suggestions.isNotEmpty)
+              Padding(padding: const EdgeInsets.only(bottom: 8),
+                child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  Image.asset('assets/images/gooogle_logo.png', width: 18, height: 18),
+                  const SizedBox(width: 5),
+                  Text('Google', style: AppTextStyles.caption.copyWith(
+                    color: colors.textSecondary, fontWeight: FontWeight.w600)),
+                ])),
           ],
         ),
       ),
@@ -260,20 +346,23 @@ class _LocationSearchSheetState extends State<LocationSearchSheet> {
         child: const Icon(Icons.location_on_outlined, color: AppColors.primaryGold, size: 18),
       ),
       title: Text(suggestion.mainText, style: AppTextStyles.body.copyWith(color: colors.textPrimary, fontWeight: FontWeight.w600)),
-      subtitle: suggestion.secondaryText.isNotEmpty
-          ? Text(suggestion.secondaryText, style: AppTextStyles.caption.copyWith(color: colors.textSecondary))
+      subtitle: suggestion.secondaryText.isNotEmpty || suggestion.distanceMeters != null
+          ? Text('${suggestion.secondaryText}${suggestion.distanceMeters == null ? '' : ' · ${_distance(suggestion.distanceMeters!)} away'}',
+              style: AppTextStyles.caption.copyWith(color: colors.textSecondary))
           : null,
       onTap: () => _onSuggestionTap(suggestion),
     );
   }
+
+  String _distance(int meters) => meters < 1000 ? '$meters m' : '${(meters / 1000).toStringAsFixed(1)} km';
 }
 
-Future<LocationSearchResult?> showLocationSearchSheet(BuildContext context, {String initialQuery = '', String hintText = 'Where are you going?'}) {
+Future<LocationSearchResult?> showLocationSearchSheet(BuildContext context, {String initialQuery = '', String hintText = 'Where are you going?', LatLng? locationBias}) {
   return showModalBottomSheet<LocationSearchResult>(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
     useSafeArea: true,
-    builder: (context) => LocationSearchSheet(initialQuery: initialQuery, hintText: hintText),
+    builder: (context) => LocationSearchSheet(initialQuery: initialQuery, hintText: hintText, locationBias: locationBias),
   );
 }

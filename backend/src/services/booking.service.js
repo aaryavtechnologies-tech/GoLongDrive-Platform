@@ -311,6 +311,7 @@ const handleDriverRejection = async (bookingId, driverId, reason) => {
 
     // Free the driver
     await Driver.findByIdAndUpdate(driverId, { availabilityStatus: AVAILABILITY_STATUS.AVAILABLE });
+    require('../config/socket').notifyNearbyChanged();
 
     // Try finding another driver via broadcast first
     await broadcastRideRequest(b._id);
@@ -537,6 +538,7 @@ const randomFallbackAssign = async (bookingId) => {
     // If the driver is online, mark as busy
     if (selectedDriver.onlineStatus === ONLINE_STATUS.ONLINE) {
       selectedDriver.availabilityStatus = AVAILABILITY_STATUS.BUSY;
+      require('../config/socket').notifyNearbyChanged();
       await selectedDriver.save();
 
       // Emit ride:request or city:request to the specific assigned driver's socket

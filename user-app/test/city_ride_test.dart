@@ -1,10 +1,12 @@
 import 'dart:convert';
+import 'dart:async';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:project/screens/booking/location_search_sheet.dart';
+import 'package:project/core/data/places_service.dart';
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
@@ -18,6 +20,78 @@ import 'package:project/screens/city_ride/city_ride_screen.dart';
 import 'package:project/routes/app_routes.dart';
 
 void main() {
+  test('place search sends pickup bias and reports provider errors', () async {
+    Uri? requestUrl;
+    await http.runWithClient(() async {
+      final results = await PlacesService.autocomplete('hospital',
+          bias: const LatLng(23.04, 72.55), sessionToken: List.filled(32, 'a').join());
+      expect(results.single.distanceMeters, 850);
+      expect(requestUrl!.queryParameters['lat'], '23.04');
+      expect(requestUrl!.queryParameters['lng'], '72.55');
+      expect(requestUrl!.queryParameters['sessionToken'], List.filled(32, 'a').join());
+    }, () => MockClient((request) async {
+      requestUrl = request.url;
+      return http.Response(jsonEncode({'data': {'suggestions': [
+        {'placeId': 'place-1', 'mainText': 'Hospital',
+          'secondaryText': 'Ahmedabad', 'distanceMeters': 850}
+      ]}}), 200);
+    }));
+    await http.runWithClient(() async {
+      await expectLater(PlacesService.autocomplete('hospital'),
+          throwsA(isA<PlacesException>()));
+    }, () => MockClient((_) async => http.Response(
+        jsonEncode({'message': 'Place search unavailable: PERMISSION_DENIED'}), 503)));
+  });
+
+  test('nearby driver model contains only a temporary map identity', () {
+    final driver = NearbyDriver.fromJson({
+      'id': 'temporary-id', 'lat': 23.041, 'lng': 72.551,
+      'heading': 90, 'vehicleType': 'Auto',
+    }, 23.04, 72.55);
+    expect(driver.category, 'Auto');
+    expect(driver.distanceKm, greaterThan(0));
+    expect(driver.id, 'temporary-id');
+  });
+
+  test('older server synthetic positions are hidden by the user app', () async {
+    await http.runWithClient(() async {
+      final drivers = await CityRideService.getNearbyDrivers(lat: 23.04, lng: 72.55);
+      expect(drivers.map((driver) => driver.id), ['real']);
+    }, () => MockClient((_) async => http.Response(jsonEncode({
+      'data': {'drivers': [
+        {'id': 'synthetic', 'lat': 23.04, 'lng': 72.55,
+          'vehicleType': 'Sedan', 'hasLiveGps': false},
+        {'id': 'real', 'lat': 23.041, 'lng': 72.551,
+          'vehicleType': 'Auto', 'hasLiveGps': true},
+      ]}
+    }), 200)));
+  });
+
+  testWidgets('later place search wins over an older delayed response', (tester) async {
+    final first = Completer<http.Response>();
+    final second = Completer<http.Response>();
+    http.Response suggestions(String name) => http.Response(jsonEncode({
+      'data': {'suggestions': [
+        {'placeId': name, 'mainText': name, 'secondaryText': 'Ahmedabad'}
+      ]}
+    }), 200);
+    await http.runWithClient(() async {
+      await tester.pumpWidget(const MaterialApp(home: Scaffold(
+          body: LocationSearchSheet(locationBias: LatLng(23.04, 72.55)))));
+      await tester.enterText(find.byType(TextField), 'hos');
+      await tester.pump(const Duration(milliseconds: 450));
+      await tester.enterText(find.byType(TextField), 'hospital');
+      await tester.pump(const Duration(milliseconds: 450));
+      second.complete(suggestions('Nearby Hospital'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Nearby Hospital'), findsOneWidget);
+      first.complete(suggestions('Old Result'));
+      await tester.pump();
+      expect(find.text('Old Result'), findsNothing);
+    }, () => MockClient((request) => request.url.queryParameters['input'] == 'hos'
+        ? first.future : second.future));
+  });
   test('fallback city fares preserve Auto and Car fare tiers', () {
     final options = CityRideService.fallbackVehicleOptions(4);
 

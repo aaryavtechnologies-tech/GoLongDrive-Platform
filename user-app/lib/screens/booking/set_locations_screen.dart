@@ -82,7 +82,13 @@ class _SetLocationsScreenState extends State<SetLocationsScreen> {
     }
     _debounce = Timer(const Duration(milliseconds: 400), () async {
       setState(() => _searching = true);
-      final results = await PlacesService.autocomplete(query);
+      List<PlaceSuggestion> results;
+      try {
+        results = await PlacesService.autocomplete(query,
+            bias: _pickupLatLng ?? _dropLatLng);
+      } catch (_) {
+        results = [];
+      }
       if (!mounted) return;
       setState(() {
         _suggestions = results;
@@ -93,11 +99,17 @@ class _SetLocationsScreenState extends State<SetLocationsScreen> {
 
   Future<void> _onSuggestionTap(PlaceSuggestion suggestion) async {
     setState(() => _searching = true);
-    final resolved = await PlacesService.placeDetails(suggestion.placeId);
+    ResolvedPlace? resolved;
+    try {
+      resolved = await PlacesService.placeDetails(suggestion.placeId);
+    } catch (_) {
+      resolved = null;
+    }
     if (!mounted) return;
     setState(() => _searching = false);
 
-    if (resolved == null) {
+    final picked = resolved;
+    if (picked == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text("Couldn't load that place — try another result.")),
       );
@@ -107,12 +119,12 @@ class _SetLocationsScreenState extends State<SetLocationsScreen> {
     setState(() {
       _suggestions = [];
       if (_activeField == _ActiveField.pickup) {
-        _pickupController.text = resolved.address.isNotEmpty ? resolved.address : suggestion.fullText;
-        _pickupLatLng = resolved.latLng;
+        _pickupController.text = picked.address.isNotEmpty ? picked.address : suggestion.fullText;
+        _pickupLatLng = picked.latLng;
         _dropFocus.requestFocus();
       } else {
-        _dropController.text = resolved.address.isNotEmpty ? resolved.address : suggestion.fullText;
-        _dropLatLng = resolved.latLng;
+        _dropController.text = picked.address.isNotEmpty ? picked.address : suggestion.fullText;
+        _dropLatLng = picked.latLng;
         _pickupFocus.unfocus();
         _dropFocus.unfocus();
       }

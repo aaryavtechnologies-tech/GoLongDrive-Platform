@@ -25,6 +25,7 @@ const refreshAvailability = async driver => {
   await Driver.findByIdAndUpdate(driver, {
     availabilityStatus: busy ? AVAILABILITY_STATUS.BUSY : AVAILABILITY_STATUS.AVAILABLE,
   });
+  require('../config/socket').notifyNearbyChanged();
 };
 
 // Open offers are distinct from a driver's personal booking history.
@@ -53,6 +54,7 @@ const toggleStatus = asyncHandler(async (req, res) => {
   if (availabilityStatus) driver.availabilityStatus = availabilityStatus;
 
   await driver.save();
+  require('../config/socket').notifyNearbyChanged();
   
   emitBookingEvent('driver:status_changed', { driverId: driver._id, onlineStatus: driver.onlineStatus, availabilityStatus: driver.availabilityStatus });
 
@@ -161,6 +163,7 @@ const acceptRide = asyncHandler(async (req, res) => {
 
   clearAssignmentTimer(ride._id);
   await Driver.findByIdAndUpdate(driverId, { availabilityStatus: AVAILABILITY_STATUS.BUSY });
+  require('../config/socket').notifyNearbyChanged();
   await addTimelineEntry(ride._id, 'Driver Accepted', driverId, broadcast ? 'Accepted broadcast ride' : 'Accepted assigned ride');
   pushRide('customer', ride.customer, 'accepted', ride.bookingId);
   if (ride.customer) await notifyCustomerDriverAssigned(ride.customer, ride, req.user);

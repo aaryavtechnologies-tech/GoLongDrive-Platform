@@ -6,15 +6,24 @@ class PlaceSuggestion {
   final String placeId;
   final String mainText;
   final String secondaryText;
+  final int? distanceMeters;
 
   const PlaceSuggestion({
     required this.placeId,
     required this.mainText,
     required this.secondaryText,
+    this.distanceMeters,
   });
 
   String get fullText =>
       secondaryText.isEmpty ? mainText : '$mainText, $secondaryText';
+}
+
+class PlacesException implements Exception {
+  final String message;
+  const PlacesException(this.message);
+  @override
+  String toString() => message;
 }
 
 /// A resolved place — an autocomplete suggestion turned into real
@@ -32,16 +41,21 @@ class ResolvedPlace {
 class PlacesService {
   /// Debounced by the caller (the search screen), not here — this fires
   /// one request per call.
-  static Future<List<PlaceSuggestion>> autocomplete(String input) async {
+  static Future<List<PlaceSuggestion>> autocomplete(String input,
+      {LatLng? bias, String? sessionToken}) async {
     if (input.trim().isEmpty) return const [];
 
-    final endpoint = '/maps/autocomplete?input=${Uri.encodeComponent(input)}';
+    final query = Uri(queryParameters: {
+      'input': input.trim(),
+      if (bias != null) 'lat': bias.latitude.toString(),
+      if (bias != null) 'lng': bias.longitude.toString(),
+      if (sessionToken != null) 'sessionToken': sessionToken,
+    }).query;
+    final endpoint = '/maps/autocomplete?$query';
 
     try {
       final response = await ApiClient.get(endpoint);
-      if (response.statusCode != 200) {
-        return const [];
-      }
+      if (response.statusCode != 200) throw PlacesException(_message(response.body, 'Place search is unavailable'));
       final body = jsonDecode(response.body) as Map<String, dynamic>;
       final data = body['data'] as Map<String, dynamic>?;
       final suggestions = data?['suggestions'] as List? ?? const [];
@@ -51,23 +65,35 @@ class PlacesService {
           placeId: item['placeId'] as String? ?? '',
           mainText: item['mainText'] as String? ?? '',
           secondaryText: item['secondaryText'] as String? ?? '',
+          distanceMeters: (item['distanceMeters'] as num?)?.toInt(),
         );
       }).where((s) => s.placeId.isNotEmpty).toList();
-    } catch (e) {
-      return const [];
+    } on PlacesException {
+      rethrow;
+    } catch (_) {
+      throw const PlacesException('Could not search places. Check your connection and retry.');
     }
   }
 
-  static Future<ResolvedPlace?> placeDetails(String placeId) async {
+  static String _message(String body, String fallback) {
+    try {
+      return (jsonDecode(body) as Map<String, dynamic>)['message']?.toString() ?? fallback;
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  static Future<ResolvedPlace?> placeDetails(String placeId, {String? sessionToken}) async {
     if (placeId.isEmpty) return null;
 
-    final endpoint = '/maps/details?placeId=${Uri.encodeComponent(placeId)}';
+    final endpoint = '/maps/details?${Uri(queryParameters: {
+      'placeId': placeId,
+      if (sessionToken != null) 'sessionToken': sessionToken,
+    }).query}';
 
     try {
       final response = await ApiClient.get(endpoint);
-      if (response.statusCode != 200) {
-        return null;
-      }
+      if (response.statusCode != 200) throw PlacesException(_message(response.body, 'Place details are unavailable'));
       final body = jsonDecode(response.body) as Map<String, dynamic>;
       final result = body['data'] as Map<String, dynamic>?;
       if (result == null || result['lat'] == null || result['lng'] == null) return null;
@@ -75,8 +101,10 @@ class PlacesService {
         address: result['address'] as String? ?? '',
         latLng: LatLng((result['lat'] as num).toDouble(), (result['lng'] as num).toDouble()),
       );
-    } catch (e) {
-      return null;
+    } on PlacesException {
+      rethrow;
+    } catch (_) {
+      throw const PlacesException('Could not load this place. Check your connection and retry.');
     }
   }
 
@@ -87,13 +115,15 @@ class PlacesService {
 
     try {
       final response = await ApiClient.get(endpoint);
-      if (response.statusCode != 200) return null;
+      if (response.statusCode != 200) throw PlacesException(_message(response.body, 'Address lookup is unavailable'));
       final body = jsonDecode(response.body) as Map<String, dynamic>;
       final data = body['data'] as Map<String, dynamic>?;
       if (data == null || data['address'] == null) return null;
       return data['address'] as String;
-    } catch (e) {
-      return null;
+    } on PlacesException {
+      rethrow;
+    } catch (_) {
+      throw const PlacesException('Could not find an address here. Try again.');
     }
   }
 }

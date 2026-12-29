@@ -114,7 +114,7 @@ class _DashboardScreenState extends State<DashboardScreen>
 
     _pushDriverLocationOnce();
     _locationHeartbeatTimer = Timer.periodic(
-      const Duration(minutes: 1),
+      const Duration(seconds: 15),
       (_) => _pushDriverLocationOnce(),
     );
   }
