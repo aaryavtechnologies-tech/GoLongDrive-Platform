@@ -17,9 +17,26 @@ import 'package:project/core/services/city_ride_service.dart';
 import 'package:project/core/theme/app_theme.dart';
 import 'package:project/screens/city_ride/city_ride_entry.dart';
 import 'package:project/screens/city_ride/city_ride_screen.dart';
+import 'package:project/core/utils/live_route_progress.dart';
+import 'package:project/core/data/ride_tracking_service.dart';
 import 'package:project/routes/app_routes.dart';
 
 void main() {
+  test('live route trims passed road segments without moving the driver', () {
+    const points = [LatLng(23, 72), LatLng(23, 72.001), LatLng(23, 72.002)];
+    final early = LiveRouteProgress.project(points, const LatLng(23, 72.0003));
+    final later = LiveRouteProgress.project(points, const LatLng(23, 72.0015));
+    expect(later.remainingMeters, lessThan(early.remainingMeters));
+    expect(later.remaining.first.longitude, closeTo(72.0015, 0.00001));
+    expect(later.offRouteMeters, lessThan(2));
+  });
+
+  test('old tracking fixes are ignored', () {
+    expect(RideLocationFix.fromJson({
+      'latitude': 23.0, 'longitude': 72.0,
+      'timestamp': DateTime.now().subtract(const Duration(minutes: 3)).toIso8601String(),
+    }), isNull);
+  });
   test('place search sends pickup bias and reports provider errors', () async {
     Uri? requestUrl;
     await http.runWithClient(() async {

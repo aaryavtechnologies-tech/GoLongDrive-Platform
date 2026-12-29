@@ -29,6 +29,7 @@ class RegistrationData extends ChangeNotifier {
   // --- Step 4: Vehicle basic ---
   String vehicleBrand = '';
   String vehicleModel = '';
+  String vehicleColor = '';
   String registrationNumber = '';
   String vehicleType = ''; // Hatchback/Sedan/SUV/MUV/Luxury
 

@@ -74,6 +74,19 @@ router.get('/reverse-geocode', asyncHandler(async (req, res) => {
 /**
  * POST /api/v1/maps/route
  */
+router.post('/route/live', asyncHandler(async (req, res) => {
+  const { originLat, originLng, destinationLat, destinationLng } = req.body;
+  const numbers = [originLat, originLng, destinationLat, destinationLng].map(Number);
+  if (numbers.some(value => !Number.isFinite(value)) ||
+      Math.abs(numbers[0]) > 90 || Math.abs(numbers[1]) > 180 ||
+      Math.abs(numbers[2]) > 90 || Math.abs(numbers[3]) > 180) {
+    throw ApiError.badRequest('Valid origin and destination coordinates are required');
+  }
+  const route = await mapsService.getRoute(...numbers, { strict: true });
+  if (!route.polyline) throw new Error('No driving route available');
+  return sendSuccess(res, 200, 'Live route computed', route);
+}));
+
 router.post('/route', asyncHandler(async (req, res) => {
   const { originLat, originLng, destinationLat, destinationLng } = req.body;
   if (originLat === undefined || originLng === undefined || destinationLat === undefined || destinationLng === undefined) {

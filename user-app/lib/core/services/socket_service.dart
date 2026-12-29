@@ -21,6 +21,7 @@ class UserSocketService {
   static bool _intentionalDisconnect = false;
   static int _reconnectDelay = 2;
   static Timer? _reconnectTimer;
+  static final Set<String> _joinedRides = {};
 
   // ── Event streams ──────────────────────────────────────────────────────────
 
@@ -71,6 +72,8 @@ class UserSocketService {
 
   static final StreamController<void> _nearbyChangedCtrl = StreamController.broadcast();
   static Stream<void> get onNearbyChanged => _nearbyChangedCtrl.stream;
+  static final StreamController<void> _connectedCtrl = StreamController.broadcast();
+  static Stream<void> get onConnected => _connectedCtrl.stream;
 
   static final StreamController<Map<String, dynamic>> _rideCancelledCtrl =
       StreamController.broadcast();
@@ -121,6 +124,10 @@ class UserSocketService {
       _reconnectDelay = 2;
       // Register this customer so backend can target them
       _socket!.emit('customer:join', {'customerId': customerId});
+      for (final ride in _joinedRides) {
+        _socket!.emit('ride:join', {'bookingId': ride});
+      }
+      _connectedCtrl.add(null);
     });
 
     _socket!.onDisconnect((_) {
@@ -229,6 +236,7 @@ class UserSocketService {
 
   /// Join a ride socket room
   static void joinRide(String bookingId) {
+    _joinedRides.add(bookingId);
     if (_socket != null && _socket!.connected) {
       _socket!.emit('ride:join', {'bookingId': bookingId});
     }
@@ -253,6 +261,7 @@ class UserSocketService {
     _reconnectTimer = null;
     _socket?.disconnect();
     _socket = null;
+    _joinedRides.clear();
     debugPrint('UserSocketService: disposed');
   }
 

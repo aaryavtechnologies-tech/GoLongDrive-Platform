@@ -8,6 +8,9 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.media.MediaPlayer
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.os.*
 import android.provider.Settings
 import android.view.Gravity
@@ -93,6 +96,69 @@ class RideAlertService : Service() {
     private var timer: TextView? = null
     private var message: TextView? = null
     private var acceptButton: Button? = null
+    private var activeRideId: String? = null
+    private var gpsStarted = false
+    private var lastGpsSentAt = 0L
+    private val locationManager by lazy { getSystemService(LOCATION_SERVICE) as LocationManager }
+    private val locationListener = LocationListener { location -> sendMeasuredLocation(location) }
+    private val trackingPoll = object : Runnable {
+        override fun run() {
+            if (!isOnline(this@RideAlertService)) return
+            worker.execute {
+                val response = request("GET", "/driver/bookings/rides/current")
+                val ride = response.second?.optJSONObject("data")?.optJSONObject("ride")
+                main.post {
+                    if (response.first == 200) {
+                        activeRideId = ride?.optString("bookingId")?.takeIf { it.isNotBlank() }
+                    }
+                    if (activeRideId == null) stopGps() else startGps()
+                }
+            }
+            main.postDelayed(this, 20000)
+        }
+    }
+
+    private fun hasLocationPermission() =
+        checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    private fun startGps() {
+        if (gpsStarted || !hasLocationPermission()) return
+        try {
+            var registered = false
+            if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED &&
+                locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 5000, 10f,
+                    locationListener, Looper.getMainLooper())
+                registered = true
+            }
+            if (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                locationManager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 10000, 20f,
+                    locationListener, Looper.getMainLooper())
+                registered = true
+            }
+            gpsStarted = registered
+        } catch (_: SecurityException) { stopGps() }
+    }
+
+    private fun stopGps() {
+        try { locationManager.removeUpdates(locationListener) } catch (_: SecurityException) {}
+        gpsStarted = false
+    }
+
+    private fun sendMeasuredLocation(location: Location) {
+        val ride = activeRideId ?: return
+        val now = System.currentTimeMillis()
+        if (!location.hasAccuracy() || location.accuracy > 100f ||
+            location.time < now - 60000 || location.time > now + 5000 ||
+            now - lastGpsSentAt < 4000) return
+        lastGpsSentAt = now
+        val payload = JSONObject().put("latitude", location.latitude)
+            .put("longitude", location.longitude)
+            .put("heading", if (location.hasBearing()) location.bearing else 0f)
+            .put("accuracy", location.accuracy).put("timestamp", location.time)
+        worker.execute { request("POST", "/driver/bookings/rides/${android.net.Uri.encode(ride)}/location", payload) }
+    }
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == Intent.ACTION_SCREEN_OFF ||
@@ -130,9 +196,19 @@ class RideAlertService : Service() {
             .setContentTitle("GoLongDrive Driver is online")
             .setContentText("Ready for ride requests")
             .setOngoing(true).setContentIntent(open).build()
-        if (Build.VERSION.SDK_INT >= 34) startForeground(4101, notification,
-            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        else startForeground(4101, notification)
+        val special = if (Build.VERSION.SDK_INT >= 34)
+            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
+        val locationType = if (hasLocationPermission())
+            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
+        try {
+            if (Build.VERSION.SDK_INT >= 29) startForeground(4101, notification, special or locationType)
+            else startForeground(4101, notification)
+        } catch (_: SecurityException) {
+            if (Build.VERSION.SDK_INT >= 29) startForeground(4101, notification, special)
+            else startForeground(4101, notification)
+        }
+        main.removeCallbacks(trackingPoll)
+        main.post(trackingPoll)
         intent?.getStringExtra(EXTRA_BOOKING)?.let { onRideEvent(intent.action ?: ACTION_OFFER, it) }
         return START_STICKY
     }
@@ -184,20 +260,20 @@ class RideAlertService : Service() {
         }
     }
 
-    private fun request(method: String, path: String): Pair<Int, JSONObject?> {
+    private fun request(method: String, path: String, body: JSONObject? = null): Pair<Int, JSONObject?> {
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         val base = prefs.getString(API, "https://api.golongdrive.online/api/v1")!!.trimEnd('/')
         val token = RideAlertSecrets.access(this) ?: getSharedPreferences(
             "FlutterSharedPreferences", MODE_PRIVATE)
             .getString("flutter.driver_auth_token", null) ?: return Pair(401, null)
-        val first = requestOnce(base, method, path, token)
+        val first = requestOnce(base, method, path, token, body)
         if (first.first != 401) return first
         val renewed = refreshAccessToken(base) ?: return first
-        return requestOnce(base, method, path, renewed)
+        return requestOnce(base, method, path, renewed, body)
     }
 
     private fun requestOnce(base: String, method: String, path: String,
-                            token: String): Pair<Int, JSONObject?> {
+                            token: String, body: JSONObject? = null): Pair<Int, JSONObject?> {
         return try {
             val connection = URL(base + path).openConnection() as HttpURLConnection
             connection.requestMethod = method
@@ -208,7 +284,7 @@ class RideAlertService : Service() {
             if (method == "POST") {
                 connection.setRequestProperty("Content-Type", "application/json")
                 connection.doOutput = true
-                connection.outputStream.use { it.write("{}".toByteArray()) }
+                connection.outputStream.use { it.write((body?.toString() ?: "{}").toByteArray()) }
             }
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
@@ -385,6 +461,9 @@ class RideAlertService : Service() {
 
     override fun onDestroy() {
         active = null
+        main.removeCallbacks(trackingPoll)
+        activeRideId = null
+        stopGps()
         queue.clear()
         hideAndNext()
         unregisterReceiver(screenReceiver)

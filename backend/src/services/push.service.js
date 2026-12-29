@@ -8,6 +8,7 @@ const messages = {
   assigned: ['Ride assigned', 'Open My Rides for the latest trip details.'],
   accepted: ['Driver accepted', 'Your driver has accepted the ride.'],
   arrived: ['Driver arrived', 'Your driver is at the pickup point.'],
+  arriving: ['Driver arriving soon', 'Your driver is close to your pickup point.'],
   started: ['Trip started', 'Open GoLongDrive to follow your trip.'],
   payment: ['Trip ended', 'Open your ride to review payment.'],
   paid: ['Payment confirmed', 'Open GoLongDrive for the payment details.'],

@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../app/theme.dart';
 import '../../core/data/auth_service.dart';
+import '../../core/data/api_service.dart';
 import '../../core/data/socket_service.dart';
 import '../../core/utils/maps_launcher_util.dart';
 import '../../core/widgets/ride_route_map.dart';
@@ -152,6 +154,9 @@ class _CityRidesScreenState extends State<CityRidesScreen>
   }
 
   Future<void> _startGpsStream(CityRideRequest ride) async {
+    // Android's existing online foreground service owns active-ride GPS,
+    // including while a navigation app is in front.
+    if (Platform.isAndroid) return;
     if (_gpsSub != null) return;
     try {
       final perm = await Geolocator.checkPermission();
@@ -161,10 +166,12 @@ class _CityRidesScreenState extends State<CityRidesScreen>
       final driverId = await AuthService.getUserId();
       if (!mounted || _service.activeRide.value?.id != ride.id || _gpsSub != null) return;
       _gpsSub = Geolocator.getPositionStream(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
-          distanceFilter: 15,
-        ),
+        locationSettings: Platform.isIOS
+            ? AppleSettings(accuracy: LocationAccuracy.high,
+                distanceFilter: 15, allowBackgroundLocationUpdates: true,
+                showBackgroundLocationIndicator: true)
+            : const LocationSettings(accuracy: LocationAccuracy.high,
+                distanceFilter: 15),
       ).listen((pos) {
         final now = DateTime.now();
         if (_lastGpsEmit != null &&
@@ -173,16 +180,28 @@ class _CityRidesScreenState extends State<CityRidesScreen>
         }
         _lastGpsEmit = now;
         final current = _service.activeRide.value;
-        if (current == null) return;
-        SocketService.emitDriverLocation(
-          bookingId: current.bookingId.isNotEmpty ? current.bookingId : current.id,
+        if (current == null || pos.accuracy > 100 ||
+            now.difference(pos.timestamp).inSeconds > 60) { return; }
+        final bookingId = current.bookingId.isNotEmpty ? current.bookingId : current.id;
+        if (SocketService.isConnected) {
+          SocketService.emitDriverLocation(
+          bookingId: bookingId,
           customerId: current.customerId,
           driverId: driverId,
           latitude: pos.latitude,
           longitude: pos.longitude,
           heading: pos.heading,
           speed: pos.speed,
-        );
+          accuracy: pos.accuracy,
+          timestamp: pos.timestamp,
+          );
+        } else {
+          unawaited(ApiService.post('/driver/bookings/rides/$bookingId/location', body: {
+            'latitude': pos.latitude, 'longitude': pos.longitude,
+            'heading': pos.heading, 'accuracy': pos.accuracy,
+            'timestamp': pos.timestamp.toUtc().toIso8601String(),
+          }).then((_) {}).catchError((Object _) {}));
+        }
       }, onError: (Object _) => _stopGpsStream(), cancelOnError: true);
     } catch (_) {}
   }

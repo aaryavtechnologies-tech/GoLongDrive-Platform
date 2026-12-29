@@ -57,6 +57,7 @@ const driverSchema = new mongoose.Schema(
     vehicle: {
       brand: { type: String },
       model: { type: String },
+      color: { type: String },
       registrationNumber: { type: String },
       type: { type: String, default: 'Sedan' },
       fuelType: { type: String },
@@ -102,6 +103,7 @@ const driverSchema = new mongoose.Schema(
       lat: { type: Number, default: null },
       lng: { type: Number, default: null },
       heading: { type: Number, default: 0 },
+      accuracy: { type: Number, default: null },
       updatedAt: { type: Date, default: null },
     },
 

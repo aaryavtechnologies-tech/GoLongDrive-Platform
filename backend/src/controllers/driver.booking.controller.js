@@ -20,6 +20,14 @@ const activeStatuses = [
 
 const remainingRide = driver => Booking.exists({ driver, rideStatus: { $in: activeStatuses } });
 
+const updateRideLocation = asyncHandler(async (req, res) => {
+  const location = await require('../services/rideTracking.service').saveRideLocation({
+    ...req.body, bookingId: req.params.id, driverId: req.user._id,
+  });
+  if (!location) throw ApiError.badRequest('Location is old, inaccurate, or ride is no longer active');
+  return sendSuccess(res, 200, 'Ride location updated', { location });
+});
+
 const refreshAvailability = async driver => {
   const busy = await remainingRide(driver);
   await Driver.findByIdAndUpdate(driver, {
@@ -656,6 +664,7 @@ const getDashboardStats = asyncHandler(async (req, res) => {
 
 module.exports = {
   toggleStatus,
+  updateRideLocation,
   getCurrentRide,
   acceptRide,
   rejectRide,

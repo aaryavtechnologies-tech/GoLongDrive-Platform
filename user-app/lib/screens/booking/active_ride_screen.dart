@@ -7,8 +7,12 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:razorpay_flutter/razorpay_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:flutter/foundation.dart';
 
 import '../../core/data/directions_service.dart';
+import '../../core/data/ride_tracking_service.dart';
+import '../../core/utils/live_route_progress.dart';
+import '../../core/utils/dev_ride_location_simulator.dart';
 import '../../core/services/booking_service.dart';
 import '../../core/services/socket_service.dart';
 import '../../core/services/user_scope.dart';
@@ -25,7 +29,8 @@ class ActiveRideScreen extends StatefulWidget {
   State<ActiveRideScreen> createState() => _ActiveRideScreenState();
 }
 
-class _ActiveRideScreenState extends State<ActiveRideScreen> {
+class _ActiveRideScreenState extends State<ActiveRideScreen>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   GoogleMapController? _mapController;
   StreamSubscription? _rideCompletedSub;
   StreamSubscription? _rideAwaitingPaymentSub;
@@ -33,7 +38,30 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
   StreamSubscription? _driverArrivedSub;
   StreamSubscription? _driverLocationSub;
   StreamSubscription? _rideCancelledSub;
+  StreamSubscription? _connectedSub;
   Timer? _statusPollTimer;
+  Timer? _trackingPollTimer;
+  Timer? _ageTimer;
+  late final AnimationController _driverMove;
+  final _simulator = DevRideLocationSimulator();
+  BitmapDescriptor? _carIcon;
+  BitmapDescriptor? _autoIcon;
+  RouteResult? _liveRoute;
+  LatLng? _routeDestination;
+  DateTime? _lastRouteAt;
+  LatLng? _lastRouteOrigin;
+  bool _routeLoading = false;
+  int _offRouteCount = 0;
+  bool _cameraFollow = true;
+  bool _programmaticCamera = false;
+  DateTime? _lastFixAt;
+  DateTime? _stoppedSince;
+  DateTime? _awaySince;
+  LatLng? _lastMeasuredPoint;
+  double? _previousRemaining;
+  double? _remainingMeters;
+  int? _etaMinutes;
+  bool _mayBeDelayed = false;
   bool _isFetchingRideDetails = false;
 
   late Razorpay _razorpay;
@@ -48,9 +76,27 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
   String? _razorpayOrderId;
 
   LatLng? _driverLocation;
+  LatLng? _animationFrom;
+  LatLng? _animationTo;
   double _driverHeading = 0;
   bool _driverHasArrived = false;
   List<LatLng> _routePoints = [];
+  String get _status => (_rideDetails?['rideStatus'] ?? '').toString();
+  bool get _tripStarted => _status == 'Trip Started' || _status == 'Awaiting Payment';
+  String get _trackingHeadline {
+    if (_isPaymentPending) return 'Awaiting Payment';
+    if (_tripStarted) return 'Trip started';
+    if (_status == 'Driver Arrived' || _driverHasArrived) return 'Driver arrived';
+    if (_remainingMeters != null && _remainingMeters! <= 500) return 'Driver arriving soon';
+    return 'Driver on the way';
+  }
+  String get _trackingAge {
+    if (_lastFixAt == null) return 'Waiting for driver location';
+    final seconds = DateTime.now().difference(_lastFixAt!).inSeconds;
+    return seconds > 15 ? 'Last updated $seconds seconds ago' : 'Live location';
+  }
+  bool get _locationStale => _lastFixAt == null ||
+      DateTime.now().difference(_lastFixAt!).inSeconds > 60;
 
   bool _matchesThisRide(dynamic data) {
     if (data == null || data is! Map) return false;
@@ -94,6 +140,18 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _driverMove = AnimationController(vsync: this,
+        duration: const Duration(milliseconds: 900))
+      ..addListener(() {
+        final from = _animationFrom;
+        final to = _animationTo;
+        if (from == null || to == null || !mounted) return;
+        setState(() => _driverLocation = LatLng(
+            from.latitude + (to.latitude - from.latitude) * _driverMove.value,
+            from.longitude + (to.longitude - from.longitude) * _driverMove.value));
+      });
+    _loadVehicleIcons();
     _razorpay = Razorpay();
     _razorpay.on(Razorpay.EVENT_PAYMENT_SUCCESS, _handlePaymentSuccess);
     _razorpay.on(Razorpay.EVENT_PAYMENT_ERROR, _handlePaymentError);
@@ -101,6 +159,18 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
 
     UserSocketService.joinRide(widget.bookingId);
     _fetchRideDetails();
+    _restoreTracking();
+    _connectedSub = UserSocketService.onConnected.listen((_) {
+      UserSocketService.joinRide(widget.bookingId);
+      _fetchRideDetails();
+      _restoreTracking();
+    });
+    _trackingPollTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) _restoreTracking();
+    });
+    _ageTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (mounted && _lastFixAt != null) setState(() {});
+    });
 
     // Socket events drive ride updates; this is a low-frequency fallback.
     _statusPollTimer = Timer.periodic(const Duration(minutes: 1), (_) {
@@ -124,15 +194,9 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
 
     _driverLocationSub = UserSocketService.onDriverLocation.listen((data) {
       if (!mounted) return;
-      if (_matchesThisRide(data) && data['latitude'] != null && data['longitude'] != null) {
-        final double lat = (data['latitude'] as num).toDouble();
-        final double lng = (data['longitude'] as num).toDouble();
-        final double heading = (data['heading'] as num?)?.toDouble() ?? 0;
-        setState(() {
-          _driverLocation = LatLng(lat, lng);
-          _driverHeading = heading;
-        });
-        _animateDriverCamera(LatLng(lat, lng));
+      if (_matchesThisRide(data)) {
+        final fix = RideLocationFix.fromJson(data);
+        if (fix != null) _applyDriverFix(fix);
       }
     });
 
@@ -196,7 +260,15 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
       final details = await BookingService.getRideDetails(widget.bookingId);
       if (mounted) {
         setState(() {
+          final wasTripStarted = _tripStarted;
           _rideDetails = details;
+          if (wasTripStarted != _tripStarted) {
+            _liveRoute = null;
+            _routeDestination = null;
+            _routePoints = [];
+            _remainingMeters = null;
+            _etaMinutes = null;
+          }
           final status = (details['rideStatus'] ?? '').toString();
           _isPaymentReceived =
               (details['paymentStatus'] ?? '').toString().toLowerCase() == 'paid';
@@ -233,6 +305,7 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
           UserSocketService.joinRide(details['_id'].toString());
         }
 
+        _restoreTracking();
         _loadRoutePolyline();
       }
     } catch (e) {
@@ -254,27 +327,141 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
   Future<void> _loadRoutePolyline() async {
     final details = _rideDetails;
     if (details == null) return;
-
-    final pickupLat = (details['pickupLat'] ?? details['pickupLocation']?['coordinates']?[1])?.toDouble();
-    final pickupLng = (details['pickupLng'] ?? details['pickupLocation']?['coordinates']?[0])?.toDouble();
-    final dropLat = (details['dropLat'] ?? details['destinationLat'] ?? details['dropoffLocation']?['coordinates']?[1])?.toDouble();
-    final dropLng = (details['dropLng'] ?? details['destinationLng'] ?? details['dropoffLocation']?['coordinates']?[0])?.toDouble();
-
-    if (pickupLat != null && pickupLng != null && dropLat != null && dropLng != null) {
-      final result = await DirectionsService.fetchRoute(
-        origin: LatLng(pickupLat, pickupLng),
-        destination: LatLng(dropLat, dropLng),
-      );
-      if (result != null && mounted) {
-        setState(() {
-          _routePoints = result.points;
-        });
-        _fitRouteBounds(LatLng(pickupLat, pickupLng), LatLng(dropLat, dropLng));
-      }
+    final destination = _tripStarted
+        ? _readPoint(details['dropLat'] ?? details['destinationLat'] ??
+            details['dropoffLocation']?['coordinates']?[1],
+            details['dropLng'] ?? details['destinationLng'] ??
+            details['dropoffLocation']?['coordinates']?[0])
+        : _readPoint(details['pickupLat'] ?? details['pickupLocation']?['coordinates']?[1],
+            details['pickupLng'] ?? details['pickupLocation']?['coordinates']?[0]);
+    if (destination == null) return;
+    final simulatedOrigin = kDebugMode &&
+            const bool.fromEnvironment('SIMULATE_RIDE_LOCATION')
+        ? (_tripStarted
+            ? _readPoint(details['pickupLat'], details['pickupLng'])
+            : _readPoint(details['destinationLat'], details['destinationLng']))
+        : null;
+    final origin = _animationTo ?? _driverLocation ?? simulatedOrigin;
+    if (origin == null || _routeLoading) return;
+    final wasTripStarted = _tripStarted;
+    final changedLeg = _routeDestination != destination;
+    final now = DateTime.now();
+    final progress = _liveRoute == null ? null :
+        LiveRouteProgress.project(_liveRoute!.points, origin);
+    final offRoad = progress != null && progress.offRouteMeters > 80;
+    _offRouteCount = offRoad ? _offRouteCount + 1 : 0;
+    final intervalPassed = _lastRouteAt == null ||
+        now.difference(_lastRouteAt!).inSeconds >= 90;
+    final moved = _lastRouteOrigin == null ||
+        LiveRouteProgress.distance(origin, _lastRouteOrigin!) > 150;
+    final offRouteRetry = offRoad && _offRouteCount >= 2 &&
+        (_lastRouteAt == null || now.difference(_lastRouteAt!).inSeconds >= 20);
+    if (!changedLeg && _liveRoute != null && !offRouteRetry && !(intervalPassed && moved)) {
+      return;
+    }
+    if (!changedLeg && _liveRoute == null && _lastRouteAt != null &&
+        now.difference(_lastRouteAt!).inSeconds < 30) { return; }
+    _routeLoading = true;
+    _lastRouteAt = now;
+    final result = await DirectionsService.fetchRoute(
+        origin: origin, destination: destination, live: true);
+    _routeLoading = false;
+    if (!mounted || _tripStarted != wasTripStarted) return;
+    if (result != null && result.points.length > 1) {
+      _routeDestination = destination;
+      _lastRouteOrigin = origin;
+      _liveRoute = result;
+      final currentPosition = _animationTo ?? _driverLocation ?? origin;
+      _updateRouteProgress(currentPosition);
+      if (_cameraFollow) { _fitRouteBounds(currentPosition, destination); }
+      _simulator.start(result.points, _applyDriverFix);
     }
   }
 
-  void _fitRouteBounds(LatLng p1, LatLng p2) {
+  LatLng? _readPoint(dynamic lat, dynamic lng) {
+    final latitude = (lat as num?)?.toDouble();
+    final longitude = (lng as num?)?.toDouble();
+    if (latitude == null || longitude == null || latitude.abs() > 90 ||
+        longitude.abs() > 180) { return null; }
+    return LatLng(latitude, longitude);
+  }
+
+  Future<void> _restoreTracking() async {
+    try {
+      final fix = await RideTrackingService.latest(widget.bookingId);
+      if (mounted && fix != null) _applyDriverFix(fix);
+    } catch (_) {}
+  }
+
+  Future<void> _loadVehicleIcons() async {
+    try {
+      final icons = await Future.wait([
+        BitmapDescriptor.asset(const ImageConfiguration(),
+            'assets/images/map_vehicles/car_top.png', width: 64, height: 64),
+        BitmapDescriptor.asset(const ImageConfiguration(),
+            'assets/images/map_vehicles/auto_top.png', width: 64, height: 64),
+      ]);
+      if (mounted) setState(() { _carIcon = icons[0]; _autoIcon = icons[1]; });
+    } catch (_) {}
+  }
+
+  void _applyDriverFix(RideLocationFix fix) {
+    if (_lastFixAt != null && !fix.timestamp.isAfter(_lastFixAt!)) return;
+    final prior = _animationTo ?? _driverLocation;
+    final gap = _lastFixAt == null ? 0 : fix.timestamp.difference(_lastFixAt!).inSeconds;
+    _lastFixAt = fix.timestamp;
+    _driverHeading = fix.heading;
+    if (prior == null || gap > 15 ||
+        DateTime.now().difference(fix.timestamp).inSeconds > 10 ||
+        LiveRouteProgress.distance(prior, fix.point) > 300) {
+      _driverMove.stop();
+      setState(() => _driverLocation = fix.point);
+    } else {
+      _animationFrom = _driverLocation ?? prior;
+      _animationTo = fix.point;
+      _driverMove.forward(from: 0);
+    }
+    _animationTo = fix.point;
+    _updateRouteProgress(fix.point);
+    if (_cameraFollow && _routeDestination != null) {
+      _fitRouteBounds(fix.point, _routeDestination!);
+    }
+    _loadRoutePolyline();
+  }
+
+  void _updateRouteProgress(LatLng point) {
+    final route = _liveRoute;
+    if (route == null) return;
+    final progress = LiveRouteProgress.project(route.points, point);
+    if (progress.offRouteMeters > 80) {
+      setState(() { _routePoints = []; _remainingMeters = null; _etaMinutes = null; });
+      return;
+    }
+    final full = LiveRouteProgress.project(route.points, route.points.first).remainingMeters;
+    final meters = full > 0 ? progress.remainingMeters * route.distanceMeters / full : 0.0;
+    final eta = full > 0 ? (route.durationSeconds * progress.remainingMeters / full / 60).ceil() : 0;
+    final now = DateTime.now();
+    if (_lastMeasuredPoint != null && LiveRouteProgress.distance(_lastMeasuredPoint!, point) < 20) {
+      _stoppedSince ??= now;
+    } else { _stoppedSince = null; }
+    if (_previousRemaining != null && meters > _previousRemaining! + 60) {
+      _awaySince ??= now;
+    } else if (_previousRemaining == null || meters < _previousRemaining! + 20) {
+      _awaySince = null;
+    }
+    _lastMeasuredPoint = point;
+    _previousRemaining = meters;
+    setState(() {
+      _routePoints = progress.remaining;
+      _remainingMeters = meters;
+      _etaMinutes = eta;
+      _mayBeDelayed = meters > 300 &&
+          ((_stoppedSince != null && now.difference(_stoppedSince!).inSeconds >= 90) ||
+           (_awaySince != null && now.difference(_awaySince!).inSeconds >= 60));
+    });
+  }
+
+  Future<void> _fitRouteBounds(LatLng p1, LatLng p2) async {
     if (_mapController == null) return;
     final southWest = LatLng(
       p1.latitude < p2.latitude ? p1.latitude : p2.latitude,
@@ -284,17 +471,13 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
       p1.latitude > p2.latitude ? p1.latitude : p2.latitude,
       p1.longitude > p2.longitude ? p1.longitude : p2.longitude,
     );
-    _mapController!.animateCamera(
+    _programmaticCamera = true;
+    try { await _mapController!.animateCamera(
       CameraUpdate.newLatLngBounds(
         LatLngBounds(southwest: southWest, northeast: northEast),
         70,
       ),
-    );
-  }
-
-  void _animateDriverCamera(LatLng pos) {
-    if (_mapController == null) return;
-    _mapController!.animateCamera(CameraUpdate.newLatLng(pos));
+    ); } catch (_) {} finally { _programmaticCamera = false; }
   }
 
   void _showDriverArrivedDialog() {
@@ -487,6 +670,10 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
 
   void _cleanupAllResources() {
     _statusPollTimer?.cancel();
+    _trackingPollTimer?.cancel();
+    _ageTimer?.cancel();
+    _connectedSub?.cancel();
+    _simulator.stop();
     _statusPollTimer = null;
     _statusUpdateSub?.cancel();
     _statusUpdateSub = null;
@@ -864,9 +1051,19 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _driverMove.dispose();
     _cleanupAllResources();
     _mapController?.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _fetchRideDetails();
+      _restoreTracking();
+    }
   }
 
   @override
@@ -907,10 +1104,16 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
               ),
               onMapCreated: (ctrl) {
                 _mapController = ctrl;
-                if (_routePoints.isNotEmpty) {
-                  _fitRouteBounds(pickupPos, dropPos);
+                if (_driverLocation != null && _routeDestination != null) {
+                  _fitRouteBounds(_driverLocation!, _routeDestination!);
                 }
               },
+              onCameraMoveStarted: () {
+                if (!_programmaticCamera && _cameraFollow) {
+                  setState(() => _cameraFollow = false);
+                }
+              },
+              padding: const EdgeInsets.only(bottom: 380),
               polylines: {
                 if (_routePoints.isNotEmpty)
                   Polyline(
@@ -924,15 +1127,13 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
                   ),
               },
               markers: {
-                Marker(
-                  markerId: const MarkerId('pickup'),
-                  position: pickupPos,
+                if (!_tripStarted) Marker(
+                  markerId: const MarkerId('pickup'), position: pickupPos,
                   icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueGreen),
                   infoWindow: InfoWindow(title: 'Pickup', snippet: details?['pickupAddress']),
                 ),
-                Marker(
-                  markerId: const MarkerId('destination'),
-                  position: dropPos,
+                if (_tripStarted) Marker(
+                  markerId: const MarkerId('destination'), position: dropPos,
                   icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueRed),
                   infoWindow: InfoWindow(title: 'Drop-off', snippet: details?['dropAddress']),
                 ),
@@ -941,9 +1142,13 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
                     markerId: const MarkerId('live-driver'),
                     position: _driverLocation!,
                     rotation: _driverHeading,
-                    icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueOrange),
+                    icon: (details?['driver']?['vehicle']?['type'] ?? details?['vehicleType'])
+                                ?.toString().toLowerCase().contains('auto') == true
+                        ? (_autoIcon ?? BitmapDescriptor.defaultMarker)
+                        : (_carIcon ?? BitmapDescriptor.defaultMarker),
                     anchor: const Offset(0.5, 0.5),
                     flat: true,
+                    alpha: _locationStale ? 0.55 : 1,
                     infoWindow: const InfoWindow(title: 'Your Driver'),
                   ),
               },
@@ -951,6 +1156,22 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
               myLocationButtonEnabled: false,
               zoomControlsEnabled: false,
             ),
+
+            if (!_cameraFollow && _driverLocation != null)
+              Positioned(
+                right: 16, top: 140,
+                child: FloatingActionButton.small(
+                  heroTag: 'tracking-recenter',
+                  backgroundColor: colors.surface,
+                  foregroundColor: AppColors.primaryGold,
+                  onPressed: () {
+                    setState(() => _cameraFollow = true);
+                    _fitRouteBounds(_driverLocation!, _routeDestination ??
+                        (_tripStarted ? dropPos : pickupPos));
+                  },
+                  child: const Icon(Icons.my_location),
+                ),
+              ),
 
             // --- Top App Bar Strip ---
             SafeArea(
@@ -980,9 +1201,7 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
                           ),
                           const SizedBox(width: 8),
                           Text(
-                            _isPaymentPending
-                                ? 'Awaiting Payment'
-                                : (_driverHasArrived ? 'Driver Arrived' : 'Trip in Progress'),
+                            _trackingHeadline,
                             style: AppTextStyles.caption.copyWith(
                               color: colors.textPrimary,
                               fontWeight: FontWeight.bold,
@@ -1084,6 +1303,31 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    if (!_isPaymentPending) ...[
+                      Row(children: [
+                        const Icon(Icons.navigation_rounded, color: AppColors.primaryGold),
+                        const SizedBox(width: 10),
+                        Expanded(child: Text(_trackingHeadline,
+                            style: AppTextStyles.body.copyWith(
+                                color: colors.textPrimary, fontWeight: FontWeight.bold))),
+                        if (_etaMinutes != null && !_locationStale) Text('${_etaMinutes!} min',
+                            style: AppTextStyles.body.copyWith(
+                                color: AppColors.primaryGold, fontWeight: FontWeight.bold)),
+                      ]),
+                      const SizedBox(height: 4),
+                      Align(alignment: Alignment.centerLeft,
+                          child: Text(_remainingMeters == null ? _trackingAge :
+                              '${_locationStale ? 'Last known' : 'Remaining'} '
+                              '${(_remainingMeters! / 1000).toStringAsFixed(1)} km · $_trackingAge',
+                              style: AppTextStyles.caption.copyWith(color: colors.textSecondary))),
+                      if (_mayBeDelayed) ...[
+                        const SizedBox(height: 5),
+                        const Align(alignment: Alignment.centerLeft,
+                            child: Text('Driver may be delayed',
+                                style: TextStyle(color: AppColors.primaryGold))),
+                      ],
+                      const SizedBox(height: 12),
+                    ],
                     if (_isPaymentPending) ...[
                       // --- Payment Required Notice ---
                       Row(
@@ -1199,11 +1443,12 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
                           final driver = details?['driver'] is Map ? details!['driver'] as Map<String, dynamic> : null;
                           final vehicle = driver?['vehicle'] is Map ? driver!['vehicle'] as Map<String, dynamic> : null;
                           final driverName = driver?['fullName'] ?? 'Assigned Driver';
-                          final rating = driver?['rating'] ?? 4.9;
+                          final rating = driver?['rating'];
                           final vehicleName = vehicle != null && vehicle['brand'] != null
                               ? '${vehicle['brand']} ${vehicle['model'] ?? vehicle['type'] ?? ''}'.trim()
                               : (details?['vehicleType'] ?? 'Sedan');
                           final regNumber = vehicle?['registrationNumber'] ?? details?['vehicleNumber'] ?? '';
+                          final vehicleColor = vehicle?['color']?.toString();
 
                           return Row(
                             children: [
@@ -1228,7 +1473,9 @@ class _ActiveRideScreenState extends State<ActiveRideScreen> {
                                     ),
                                     const SizedBox(height: 3),
                                     Text(
-                                      '$vehicleName · $rating ★',
+                                      [vehicleName, if (vehicleColor != null && vehicleColor.isNotEmpty)
+                                        vehicleColor else 'Color not added',
+                                        if (rating != null) '$rating ★' else 'No rating yet'].join(' · '),
                                       style: AppTextStyles.caption.copyWith(color: colors.textSecondary),
                                     ),
                                     if (regNumber.toString().isNotEmpty) ...[

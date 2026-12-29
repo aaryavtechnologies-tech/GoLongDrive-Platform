@@ -139,6 +139,7 @@ const bookingSchema = new mongoose.Schema(
     destinationLat: { type: Number },
     destinationLng: { type: Number },
     rideStartedAt: { type: Date },
+    arrivalNotifiedAt: { type: Date },
     rideCompletedAt: { type: Date },
     startLocation: {
       address: { type: String },

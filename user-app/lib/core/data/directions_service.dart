@@ -28,10 +28,11 @@ class DirectionsService {
   static Future<RouteResult?> fetchRoute({
     required LatLng origin,
     required LatLng destination,
+    bool live = false,
   }) async {
     try {
       final response = await ApiClient.post(
-        '/maps/route',
+        live ? '/maps/route/live' : '/maps/route',
         body: {
           'originLat': origin.latitude,
           'originLng': origin.longitude,
@@ -55,7 +56,8 @@ class DirectionsService {
         points: decodePolyline(encoded),
         distanceText: (data['distanceText'] as String?) ?? '',
         durationText: (data['durationText'] as String?) ?? '',
-        distanceMeters: ((data['distanceValueKm'] as num? ?? 0) * 1000.0).toDouble(),
+        distanceMeters: (data['distanceMeters'] as num?)?.toDouble() ??
+            ((data['distanceValueKm'] as num? ?? 0) * 1000.0).toDouble(),
         durationSeconds: ((data['durationValueSec'] as num?) ?? 0).toDouble(),
       );
     } catch (e) {

@@ -267,7 +267,14 @@ const updateProfile = asyncHandler(async (req, res) => {
   const updates = {};
   if (req.body.fullName) updates.fullName = req.body.fullName;
   if (req.body.phoneNumber) updates.phoneNumber = req.body.phoneNumber;
-  if (req.body.vehicleDetails) updates.vehicleDetails = req.body.vehicleDetails;
+  const vehicle = req.body.vehicle || req.body.vehicleDetails;
+  if (vehicle && typeof vehicle === 'object') {
+    for (const field of ['model', 'registrationNumber', 'color']) {
+      if (typeof vehicle[field] === 'string' && vehicle[field].trim()) {
+        updates[`vehicle.${field}`] = vehicle[field].trim().slice(0, 60);
+      }
+    }
+  }
 
   if (req.file) {
     updates.profileImage = `uploads/profile/${req.file.filename}`;
@@ -385,8 +392,8 @@ const updateLocation = asyncHandler(async (req, res) => {
     throw ApiError.badRequest('lat and lng are required');
   }
 
-  const driver = await Driver.findByIdAndUpdate(
-    req.user._id,
+  const driver = await Driver.findOneAndUpdate(
+    { _id: req.user._id, availabilityStatus: 'available', onlineStatus: 'online' },
     {
       $set: {
         currentLocation: {
@@ -399,7 +406,7 @@ const updateLocation = asyncHandler(async (req, res) => {
     },
     { new: true }
   ).select('currentLocation onlineStatus availabilityStatus');
-  require('../config/socket').notifyNearbyChanged();
+  if (driver) require('../config/socket').notifyNearbyChanged();
 
   return sendSuccess(res, 200, 'Location updated', { currentLocation: driver?.currentLocation });
 });

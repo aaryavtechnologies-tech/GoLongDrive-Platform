@@ -65,7 +65,7 @@
             tools:replace="android:exported"
             android:foregroundServiceType="location|dataSync" />
         <service android:name=".RideAlertService" android:exported="false"
-            android:foregroundServiceType="specialUse">
+            android:foregroundServiceType="specialUse|location">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Driver online ride-request alert overlay" />
         </service>

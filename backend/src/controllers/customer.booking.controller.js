@@ -388,6 +388,30 @@ const getDriverDetails = asyncHandler(async (req, res) => {
   return sendSuccess(res, 200, 'Driver details fetched', { driver: booking.driver });
 });
 
+/** Return only the current passenger's active driver position for reconnects. */
+const getRideTracking = asyncHandler(async (req, res) => {
+  const { TRACKING_STATUSES, validCoordinates } = require('../services/rideTracking.service');
+  const ride = await Booking.findOne({ ...getBookingQuery(req.params.id),
+    customer: req.user._id, rideStatus: { $in: TRACKING_STATUSES } })
+    .select('driver bookingId rideStatus').lean();
+  if (!ride || !ride.driver) throw ApiError.notFound('Active ride not found');
+  const driver = await Driver.findById(ride.driver).select('currentLocation').lean();
+  if (!await Booking.exists({ _id: ride._id, customer: req.user._id,
+    driver: ride.driver, rideStatus: { $in: TRACKING_STATUSES } })) {
+    throw ApiError.notFound('Active ride not found');
+  }
+  const point = driver?.currentLocation;
+  const fresh = point?.updatedAt && Date.now() - new Date(point.updatedAt).getTime() <= 120000;
+  return sendSuccess(res, 200, 'Ride tracking retrieved', {
+    bookingId: ride.bookingId, status: ride.rideStatus,
+    location: fresh && Number.isFinite(point.accuracy) && point.accuracy <= 100 &&
+        validCoordinates(point.lat, point.lng) ? {
+      latitude: point.lat, longitude: point.lng, heading: point.heading || 0,
+      accuracy: point.accuracy, timestamp: point.updatedAt,
+    } : null,
+  });
+});
+
 module.exports = {
   createBooking,
   bookTourPackage,
@@ -400,5 +424,6 @@ module.exports = {
   cancelBooking,
   getDashboardStats,
   getCurrentRide,
-  getDriverDetails
+  getDriverDetails,
+  getRideTracking
 };

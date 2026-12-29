@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_tts/flutter_tts.dart';
@@ -181,16 +182,27 @@ class _InAppNavigationScreenState extends State<InAppNavigationScreen> {
 
     // Real-time GPS location broadcast to customer via backend socket
     final now = DateTime.now();
-    if (_lastLocationEmit == null || now.difference(_lastLocationEmit!).inSeconds >= 3) {
+    if (!Platform.isAndroid && position.accuracy <= 100 &&
+        (_lastLocationEmit == null || now.difference(_lastLocationEmit!).inSeconds >= 3)) {
       _lastLocationEmit = now;
-      SocketService.emitDriverLocation(
+      if (SocketService.isConnected) {
+        SocketService.emitDriverLocation(
         bookingId: widget.ride.id,
         customerId: widget.ride.customerId,
         latitude: position.latitude,
         longitude: position.longitude,
         heading: heading,
         speed: position.speed,
-      );
+        accuracy: position.accuracy,
+        timestamp: position.timestamp,
+        );
+      } else {
+        unawaited(ApiService.post('/driver/bookings/rides/${widget.ride.id}/location', body: {
+          'latitude': position.latitude, 'longitude': position.longitude,
+          'heading': heading, 'accuracy': position.accuracy,
+          'timestamp': position.timestamp.toUtc().toIso8601String(),
+        }).then((_) {}).catchError((Object _) {}));
+      }
     }
 
     // Cumulative distance calculation and real-time live fare update

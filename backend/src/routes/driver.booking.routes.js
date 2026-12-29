@@ -10,6 +10,7 @@
 const router = require('express').Router();
 const {
   toggleStatus,
+  updateRideLocation,
   getCurrentRide,
   acceptRide,
   rejectRide,
@@ -33,6 +34,7 @@ const isDriver = [authenticate, requireRole(ROLES.DRIVER)];
 
 router.patch('/status', isDriver, toggleStatus);
 router.get('/rides/current', isDriver, getCurrentRide);
+router.post('/rides/:id/location', isDriver, updateRideLocation);
 router.post('/rides/:id/accept', isDriver, acceptRide);
 router.post('/rides/:id/reject', isDriver, rejectRide);
 router.post('/rides/:id/arrive', isDriver, arriveRide);

@@ -55,6 +55,7 @@ class _ReviewStepState extends State<ReviewStep> {
         'vehicle': {
           'brand': widget.registration.vehicleBrand,
           'model': widget.registration.vehicleModel,
+          'color': widget.registration.vehicleColor,
           'registrationNumber': widget.registration.registrationNumber,
           'type': widget.registration.vehicleType,
           'fuelType': widget.registration.fuelType,
@@ -168,6 +169,7 @@ class _ReviewStepState extends State<ReviewStep> {
           rows: [
             _row('Brand', r.vehicleBrand),
             _row('Model', r.vehicleModel),
+            if (r.vehicleColor.isNotEmpty) _row('Color', r.vehicleColor),
             _row('Registration No.', r.registrationNumber),
             _row('Type', r.vehicleType),
           ],

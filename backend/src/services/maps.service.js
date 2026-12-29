@@ -165,8 +165,9 @@ const reverseGeocode = async (lat, lng) => {
     return result.formatted_address;
 };
 
-const getRoute = async (originLat, originLng, destLat, destLng) => {
+const getRoute = async (originLat, originLng, destLat, destLng, options = {}) => {
   if (!isConfigured()) {
+    if (options.strict) throw new Error('Google Maps routing is not configured');
     return {
       distanceText: '100 km',
       distanceValueKm: 100,
@@ -208,12 +209,14 @@ const getRoute = async (originLat, originLng, destLat, destLng) => {
     return {
       distanceText: leg.distance?.text || `${distanceValueKm} km`,
       distanceValueKm,
+      distanceMeters,
       durationText: leg.duration?.text || durationText,
       durationValueSec: durationSeconds,
       polyline
     };
   } catch (error) {
     console.error('Google Maps routing failed:', error.message);
+    if (options.strict) throw error;
     return {
       distanceText: '100 km',
       distanceValueKm: 100,

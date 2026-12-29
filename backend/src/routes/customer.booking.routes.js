@@ -20,7 +20,8 @@ const {
   cancelBooking,
   getDashboardStats,
   getCurrentRide,
-  getDriverDetails
+  getDriverDetails,
+  getRideTracking
 } = require('../controllers/customer.booking.controller');
 
 const { authenticate } = require('../middleware/auth.middleware');
@@ -214,5 +215,6 @@ router.put('/:id', isCustomer, V.updateBookingValidator, validate, updateBooking
 router.patch('/:id/cancel', isCustomer, V.cancelBookingValidator, validate, cancelBooking);
 router.post('/:id/cancel', isCustomer, V.cancelBookingValidator, validate, cancelBooking);
 router.get('/:id/driver', isCustomer, getDriverDetails);
+router.get('/:id/tracking', isCustomer, getRideTracking);
 
 module.exports = router;

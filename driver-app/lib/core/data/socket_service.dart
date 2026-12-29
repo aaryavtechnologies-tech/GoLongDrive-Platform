@@ -241,6 +241,8 @@ class SocketService {
     required double longitude,
     double heading = 0,
     double speed = 0,
+    required double accuracy,
+    required DateTime timestamp,
   }) {
     if (_socket != null && _socket!.connected) {
       _socket!.emit('driver:location_update', {
@@ -251,6 +253,8 @@ class SocketService {
         'longitude': longitude,
         'heading': heading,
         'speed': speed,
+        'accuracy': accuracy,
+        'timestamp': timestamp.toUtc().toIso8601String(),
       });
     }
   }

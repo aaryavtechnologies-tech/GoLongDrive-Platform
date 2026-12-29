@@ -21,6 +21,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   final TextEditingController _phoneCtrl = TextEditingController();
   final TextEditingController _emailCtrl = TextEditingController();
   final TextEditingController _vehicleModelCtrl = TextEditingController();
+  final TextEditingController _vehicleColorCtrl = TextEditingController();
   final TextEditingController _vehicleNumberCtrl = TextEditingController();
 
   String? _image;
@@ -42,8 +43,10 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         _nameCtrl.text = driver['fullName'] ?? '';
         _phoneCtrl.text = driver['phoneNumber'] ?? '';
         _emailCtrl.text = driver['email'] ?? '';
-        _vehicleModelCtrl.text = driver['vehicleDetails']?['model'] ?? '';
-        _vehicleNumberCtrl.text = driver['vehicleDetails']?['registrationNumber'] ?? '';
+        final vehicle = driver['vehicle'] ?? driver['vehicleDetails'] ?? {};
+        _vehicleModelCtrl.text = vehicle['model'] ?? '';
+        _vehicleColorCtrl.text = vehicle['color'] ?? '';
+        _vehicleNumberCtrl.text = vehicle['registrationNumber'] ?? '';
       }
     } catch (e) {
       debugPrint('Failed to fetch profile: $e');
@@ -58,6 +61,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     _phoneCtrl.dispose();
     _emailCtrl.dispose();
     _vehicleModelCtrl.dispose();
+    _vehicleColorCtrl.dispose();
     _vehicleNumberCtrl.dispose();
     super.dispose();
   }
@@ -67,8 +71,9 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     try {
       final res = await ApiService.put('/driver/profile', body: {
         'fullName': _nameCtrl.text,
-        'vehicleDetails': {
+        'vehicle': {
           'model': _vehicleModelCtrl.text,
+          'color': _vehicleColorCtrl.text,
           'registrationNumber': _vehicleNumberCtrl.text,
         }
       });
@@ -177,6 +182,13 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                     label: 'Vehicle Model',
                     controller: _vehicleModelCtrl,
                     leftIcon: Icons.directions_car_outlined,
+                    textCapitalization: TextCapitalization.words,
+                  ),
+                  const SizedBox(height: 16),
+                  AppTextField(
+                    label: 'Vehicle Color',
+                    controller: _vehicleColorCtrl,
+                    leftIcon: Icons.palette_outlined,
                     textCapitalization: TextCapitalization.words,
                   ),
                   const SizedBox(height: 16),

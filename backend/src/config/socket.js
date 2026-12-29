@@ -5,7 +5,7 @@ const { Server } = require('socket.io');
 let nearbyRefreshPending = false;
 const logger = require('../utils/logger');
 const { verifyAccessToken } = require('../services/auth.service');
-const { ROLES } = require('../utils/constants');
+const { ROLES, AVAILABILITY_STATUS, ONLINE_STATUS } = require('../utils/constants');
 const Booking = require('../models/Booking.model');
 
 
@@ -46,7 +46,10 @@ const initSocket = (httpServer) => {
 
   io.on('connection', (socket) => {
     const { id, role } = socket.data.account;
-    if (role === ROLES.CUSTOMER) socket.join('customer:nearby');
+    if (role === ROLES.CUSTOMER) {
+      socket.join('customer:nearby');
+      socket.join(`customer:${id}`);
+    }
     if (role === ROLES.ADMIN) socket.join('admin:bookings');
     logger.info(`🔌  Socket connected: ${socket.id}`);
 
@@ -85,7 +88,9 @@ const initSocket = (httpServer) => {
       if (role !== ROLES.DRIVER || driverId !== id || latitude == null || longitude == null) return;
       try {
         const Driver = require('../models/Driver.model');
-        await Driver.findByIdAndUpdate(driverId, {
+        const updated = await Driver.findOneAndUpdate({ _id: driverId,
+          onlineStatus: ONLINE_STATUS.ONLINE,
+          availabilityStatus: AVAILABILITY_STATUS.AVAILABLE }, {
           currentLocation: {
             lat: Number(latitude),
             lng: Number(longitude),
@@ -93,7 +98,7 @@ const initSocket = (httpServer) => {
             updatedAt: new Date(),
           },
         });
-        notifyNearbyChanged();
+        if (updated) notifyNearbyChanged();
       } catch (err) {
         logger.warn(`driver:update_location DB error: ${err.message}`);
       }
@@ -101,45 +106,13 @@ const initSocket = (httpServer) => {
 
     // ── Real-time Driver GPS Broadcast ───────────────────────────────────────
     socket.on('driver:location_update', async (data) => {
-      if (role !== ROLES.DRIVER) return;
-      const { bookingId, latitude, longitude, heading, speed } = data || {};
-      if (typeof bookingId !== 'string' || !bookingId) return;
-      const key = /^[a-f0-9]{24}$/i.test(bookingId) ? '_id' : 'bookingId';
-      const driverId = id;
-      const ride = await Booking.findOne({ [key]: bookingId, driver: driverId })
-        .select('customer').lean().catch(() => null);
-      if (!ride) return;
-      const customerId = ride.customer;
-      const payload = {
-        bookingId,
-        driverId,
-        latitude,
-        longitude,
-        heading: heading || 0,
-        speed: speed || 0,
-        timestamp: Date.now(),
-      };
-
-      if (driverId && latitude != null && longitude != null) {
-        const Driver = require('../models/Driver.model');
-        Driver.findByIdAndUpdate(driverId, {
-          currentLocation: {
-            lat: Number(latitude),
-            lng: Number(longitude),
-            heading: Number(heading) || 0,
-            updatedAt: new Date(),
-          },
-        }).then(notifyNearbyChanged).catch(() => {});
-      }
-
-      if (customerId) {
-        const custSockId = customerSockets.get(customerId.toString());
-        if (custSockId) {
-          io.to(custSockId).emit('driver:location', payload);
-        }
-      }
-      if (bookingId) {
-        socket.to(`ride:${bookingId}`).emit('driver:location', payload);
+      if (role !== ROLES.DRIVER || typeof data?.bookingId !== 'string') return;
+      try {
+        await require('../services/rideTracking.service').saveRideLocation({
+          ...data, driverId: id,
+        });
+      } catch (error) {
+        logger.warn(`driver:location_update error: ${error.message}`);
       }
     });
 

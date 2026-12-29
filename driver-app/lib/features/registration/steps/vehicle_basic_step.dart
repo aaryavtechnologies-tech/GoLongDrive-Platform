@@ -19,6 +19,7 @@ class VehicleBasicStep extends StatefulWidget {
 class _VehicleBasicStepState extends State<VehicleBasicStep> {
   late final _brandController = TextEditingController(text: widget.registration.vehicleBrand);
   late final _modelController = TextEditingController(text: widget.registration.vehicleModel);
+  late final _colorController = TextEditingController(text: widget.registration.vehicleColor);
   late final _regController =
       TextEditingController(text: widget.registration.registrationNumber);
   String? _vehicleType;
@@ -65,6 +66,7 @@ class _VehicleBasicStepState extends State<VehicleBasicStep> {
     widget.registration.update(() {
       widget.registration.vehicleBrand = _brandController.text.trim();
       widget.registration.vehicleModel = _modelController.text.trim();
+      widget.registration.vehicleColor = _colorController.text.trim();
       widget.registration.registrationNumber = _regController.text.trim().toUpperCase();
       widget.registration.vehicleType = _vehicleType!;
     });
@@ -81,6 +83,7 @@ class _VehicleBasicStepState extends State<VehicleBasicStep> {
   void dispose() {
     _brandController.dispose();
     _modelController.dispose();
+    _colorController.dispose();
     _regController.dispose();
     super.dispose();
   }
@@ -109,6 +112,14 @@ class _VehicleBasicStepState extends State<VehicleBasicStep> {
           leftIcon: Icons.directions_car_outlined,
           controller: _modelController,
           errorText: _modelError,
+        ),
+        const SizedBox(height: 20),
+        AppTextField(
+          label: 'Vehicle Color (optional)',
+          placeholder: 'e.g. White',
+          leftIcon: Icons.palette_outlined,
+          controller: _colorController,
+          textCapitalization: TextCapitalization.words,
         ),
         const SizedBox(height: 20),
         AppTextField(

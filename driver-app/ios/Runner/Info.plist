@@ -3,7 +3,7 @@
 <plist version="1.0">
 	<dict>
     <key>UIBackgroundModes</key>
-    <array><string>remote-notification</string></array>
+    <array><string>remote-notification</string><string>location</string></array>
     <key>NSCameraUsageDescription</key>
     <string>Take your driver profile photo and registration photos.</string>
     <key>NSPhotoLibraryUsageDescription</key>
@@ -74,6 +74,8 @@
 		</array>
 		<key>NSLocationWhenInUseUsageDescription</key>
 		<string>GoLongDrive needs your location to show it on the ride map.</string>
+		<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+		<string>During an active ride, GoLongDrive shares your location with that passenger while you use navigation or another app. Sharing stops when the ride ends.</string>
 		<key>UIStatusBarHidden</key>
 		<false/>
 	</dict>
