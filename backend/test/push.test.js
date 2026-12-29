@@ -90,3 +90,34 @@ test('multicast prunes only expired tokens for the same owner', async t => {
   await deliver(client,devices,payload('arrived','CAB-1'));
   assert.deepEqual(remove.mock.calls[0].arguments[0],{$or:[devices[1]]});
 });
+
+test('a customer tip reports failure when every registered device fails', async t => {
+  t.mock.method(Device, 'find', filter => ({
+    select() { return this; },
+    lean() { return this; },
+    cursor() { return this; },
+    async eachAsync(send) {
+      assert.equal(filter.role, 'customer');
+      await send([{ _id: 1, userId: 'customer-1', token }]);
+    },
+  }));
+  const provider = () => ({
+    async sendEachForMulticast() {
+      return { responses: [{ success: false, error: { code: 'messaging/authentication-error' } }] };
+    },
+  });
+  assert.equal(await dispatch('customer', null, 'tip', null, ['Tip', 'Body'], provider), false);
+});
+
+test('a customer tip with no registered devices does not consume its slot', async t => {
+  t.mock.method(Device, 'find', () => ({
+    select() { return this; },
+    lean() { return this; },
+    cursor() { return this; },
+    async eachAsync() {},
+  }));
+  const provider = () => ({ sendEachForMulticast() {
+    throw new Error('No batch should be sent');
+  } });
+  assert.equal(await dispatch('customer', null, 'tip', null, ['Tip', 'Body'], provider), false);
+});

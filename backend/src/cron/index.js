@@ -9,11 +9,15 @@ const mongoose = require('mongoose');
 const { sendCustomerTip } = require('./customerTips');
 
 const setupCronJobs = () => {
-  // A single message every two UTC hours across all backend instances.
-  cron.schedule('0 */2 * * *', async () => {
+  if (!process.env.FIREBASE_PROJECT_ID) {
+    logger.warn('Customer Tip push is disabled: FIREBASE_PROJECT_ID is missing');
+  }
+  // Check every five minutes so a missed boundary or failed send can recover.
+  // MongoDB still permits only one send per two-hour UTC slot.
+  cron.schedule('*/5 * * * *', async () => {
     if (!process.env.FIREBASE_PROJECT_ID) return;
     try {
-      await sendCustomerTip();
+      if (await sendCustomerTip()) logger.info('Customer Tip slot dispatched');
     } catch (error) {
       logger.error(`Cron (Customer Tip) Error: ${error.message}`);
     }

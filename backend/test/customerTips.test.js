@@ -31,6 +31,24 @@ test('claims each two-hour slot once and addresses only customer devices', async
   assert.deepEqual(sent[1][4], tipForSlot(new Date('2026-12-15T10:00:00Z')));
 });
 
+test('a failed send releases its slot so the next check can retry', async () => {
+  const ids = new Set();
+  const collection = {
+    async insertOne(doc) {
+      if (ids.has(doc._id)) throw Object.assign(new Error('duplicate'), { code: 11000 });
+      ids.add(doc._id);
+    },
+    async deleteOne(query) { ids.delete(query._id); },
+  };
+  let calls = 0;
+  const send = async () => ++calls > 1;
+  const now = new Date('2026-12-15T08:00:00Z');
+  assert.equal(await sendCustomerTip(now, collection, send), false);
+  assert.equal(await sendCustomerTip(new Date('2026-12-15T08:05:00Z'), collection, send), true);
+  assert.equal(await sendCustomerTip(new Date('2026-12-15T08:10:00Z'), collection, send), false);
+  assert.equal(calls, 2);
+});
+
 test('two-hour tips use a separate Android channel and open-safe payload', () => {
   const message = payload('tip', null, tips[0]);
   assert.equal(message.android.notification.channelId, 'golongdrive_tips');

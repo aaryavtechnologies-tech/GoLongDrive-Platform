@@ -60,8 +60,14 @@ async function deliver(client, devices, message) {
     ...message, tokens: devices.map(device => device.token),
   });
   const expired = [];
+  let delivered = 0;
+  let failed = 0;
   for (const [index, response] of result.responses.entries()) {
-    if (response.success) continue;
+    if (response.success) {
+      delivered++;
+      continue;
+    }
+    failed++;
     const code = response.error?.code;
     if (['messaging/registration-token-not-registered', 'messaging/invalid-registration-token'].includes(code)) {
       const { _id, userId, token } = devices[index];
@@ -71,6 +77,7 @@ async function deliver(client, devices, message) {
     }
   }
   if (expired.length) await PushDevice.deleteMany({ $or: expired });
+  return { attempted: devices.length, delivered, failed };
 }
 
 async function dispatch(role, ids, event, bookingId, notice, provider = messaging) {
@@ -85,7 +92,17 @@ async function dispatch(role, ids, event, bookingId, notice, provider = messagin
     } else if (!['broadcast', 'tip'].includes(event)) return false;
     const message = payload(event, bookingId, notice, role);
     const cursor = PushDevice.find(filter).select('token userId').lean().cursor();
-    await cursor.eachAsync(batch => deliver(client, batch, message), { batchSize: 500 });
+    const totals = { attempted: 0, delivered: 0, failed: 0 };
+    await cursor.eachAsync(async batch => {
+      const result = await deliver(client, batch, message);
+      for (const key of Object.keys(totals)) totals[key] += result[key];
+    }, { batchSize: 500 });
+    if (event === 'tip') {
+      console.info('Customer Tip FCM result', totals);
+      if (totals.delivered === 0) return false;
+    }
+    // If every recipient failed, allow the scheduled job to retry this slot.
+    if (totals.attempted > 0 && totals.delivered === 0) return false;
     return true;
   } catch (err) {
     // A provider outage must never roll back an accepted ride or payment.

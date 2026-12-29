@@ -218,14 +218,24 @@ async function sendCustomerTip(
   send = dispatch,
 ) {
   const slot = twoHourSlot(now);
+  const id = `customer-tip-2h-${slot}`;
   try {
     // The unique MongoDB _id permits one send per two-hour slot across servers.
-    await collection.insertOne({ _id: `customer-tip-2h-${slot}`, createdAt: now });
+    await collection.insertOne({ _id: id, createdAt: now });
   } catch (error) {
     if (error.code === 11000) return false;
     throw error;
   }
-  return send('customer', null, 'tip', null, tipForSlot(now));
+  try {
+    const delivered = await send('customer', null, 'tip', null, tipForSlot(now));
+    if (delivered) return true;
+    // A failed FCM send must not permanently consume this two-hour slot.
+    await collection.deleteOne({ _id: id });
+    return false;
+  } catch (error) {
+    await collection.deleteOne({ _id: id });
+    throw error;
+  }
 }
 
 module.exports = { tips, twoHourSlot, tipForSlot, sendCustomerTip };
