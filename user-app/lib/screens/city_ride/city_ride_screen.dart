@@ -99,6 +99,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
   LatLng? _liveDriverLatLng;
   bool _isSubmitting = false;
   bool _isSyncingRide = false;
+  bool _cancellationInProgress = false;
   bool _onlinePaymentReceived = false;
   bool _isProcessingOnlinePay = false;
   String? _paymentRecordId;
@@ -360,7 +361,9 @@ class _CityRideScreenState extends State<CityRideScreen> {
         );
         final latLng = LatLng(pos.latitude, pos.longitude);
         if (!mounted || (_hasPickup && !recenter) || _step != _CityStep.locations ||
-            (!recenter && interaction != _pickupInteractionGeneration)) return;
+            (!recenter && interaction != _pickupInteractionGeneration)) {
+          return;
+        }
         setState(() {
           _candidatePickup = latLng;
           _candidateAddress = 'Finding your address...';
@@ -864,13 +867,16 @@ class _CityRideScreenState extends State<CityRideScreen> {
   }
 
   Future<void> _syncRideFromBackend() async {
-    if (_isSyncingRide) return;
+    if (_isSyncingRide || _cancellationInProgress) return;
     final id = _activeMongoId ?? _activeBookingId;
     if (id == null) return;
     _isSyncingRide = true;
     try {
       final details = await BookingService.getRideDetails(id);
-      if (!mounted) return;
+      if (!mounted || _cancellationInProgress ||
+          id != (_activeMongoId ?? _activeBookingId)) {
+        return;
+      }
       final status = (details['rideStatus'] ?? '').toString().toLowerCase();
       if (status.contains('cancel')) {
         final by = (details['cancelledBy'] ?? 'Driver').toString();
@@ -888,6 +894,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
   }
 
   void _onRemoteCancelled(String by, String reason) {
+    if (_cancellationInProgress) return;
     _stopRidePolling();
     if (!mounted) return;
     showDialog(
@@ -1032,6 +1039,8 @@ class _CityRideScreenState extends State<CityRideScreen> {
                             ? null
                             : () async {
                                 setModalState(() => cancelling = true);
+                                _cancellationInProgress = true;
+                                _stopRidePolling();
                                 try {
                                   final targetId =
                                       _activeMongoId ?? _activeBookingId;
@@ -1054,6 +1063,8 @@ class _CityRideScreenState extends State<CityRideScreen> {
                                     ),
                                   );
                                 } catch (e) {
+                                  _cancellationInProgress = false;
+                                  if (_activeBookingId != null) _startRidePolling();
                                   if (!ctx.mounted) return;
                                   setModalState(() => cancelling = false);
                                   if (mounted) {
@@ -1063,6 +1074,7 @@ class _CityRideScreenState extends State<CityRideScreen> {
                                     );
                                   }
                                 }
+                                _cancellationInProgress = false;
                               },
                         style: ElevatedButton.styleFrom(
                           backgroundColor: AppColors.error,
@@ -1314,7 +1326,9 @@ class _CityRideScreenState extends State<CityRideScreen> {
           markerId: const MarkerId('active_driver'),
           position: _liveDriverLatLng!,
           icon:
-              BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueAzure),
+              (_assignedDriver?['vehicle']?['type']?.toString().toLowerCase() == 'auto')
+                  ? (_autoIcon ?? BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueAzure))
+                  : (_carIcon ?? BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueAzure)),
           infoWindow: InfoWindow(
             title: _assignedDriver?['fullName']?.toString() ?? 'Your Driver',
           ),

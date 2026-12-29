@@ -48,6 +48,24 @@ class RidePush with WidgetsBindingObserver {
   void Function(String, String?)? _open;
   Timer? _retry;
   bool _requested = false;
+
+  Future<bool?> notificationsAllowed() async {
+    final fcm = _fcm;
+    if (fcm == null) return null;
+    final status = (await fcm.getNotificationSettings()).authorizationStatus;
+    return status == AuthorizationStatus.authorized ||
+        status == AuthorizationStatus.provisional;
+  }
+
+  Future<bool?> requestNotifications() async {
+    final fcm = _fcm;
+    if (fcm == null) return null;
+    final settings = await fcm.requestPermission(alert: true, badge: true, sound: true);
+    _requested = true;
+    _sync();
+    return settings.authorizationStatus == AuthorizationStatus.authorized ||
+        settings.authorizationStatus == AuthorizationStatus.provisional;
+  }
   int _generation = 0;
   int _attempt = 0;
   Future<void> _queue = Future.value();

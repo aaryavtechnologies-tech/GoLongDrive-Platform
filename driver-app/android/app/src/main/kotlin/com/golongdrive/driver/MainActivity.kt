@@ -47,6 +47,8 @@ class MainActivity : FlutterActivity() {
                         "notifications" to notifications,
                         "location" to (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
                             checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED),
+                        "gps" to ((getSystemService(Context.LOCATION_SERVICE) as android.location.LocationManager)
+                            .isProviderEnabled(android.location.LocationManager.GPS_PROVIDER)),
                         "battery" to power.isIgnoringBatteryOptimizations(packageName)))
                 }
                 "openSetting" -> {
@@ -56,6 +58,7 @@ class MainActivity : FlutterActivity() {
                         "notifications" -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                             .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
                         "battery" -> Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                        "gps" -> Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
                         else -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                             android.net.Uri.parse("package:$packageName"))
                     }

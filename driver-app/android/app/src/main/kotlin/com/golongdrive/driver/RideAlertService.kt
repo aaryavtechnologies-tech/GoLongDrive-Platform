@@ -111,7 +111,9 @@ class RideAlertService : Service() {
                     if (response.first == 200) {
                         activeRideId = ride?.optString("bookingId")?.takeIf { it.isNotBlank() }
                     }
-                    if (activeRideId == null) stopGps() else startGps()
+                    // Keep an online, available driver's position fresh even when
+                    // Flutter is backgrounded or the dashboard is disposed.
+                    startGps()
                 }
             }
             main.postDelayed(this, 20000)
@@ -128,12 +130,12 @@ class RideAlertService : Service() {
             var registered = false
             if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED &&
                 locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 5000, 10f,
+                locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 15000, 0f,
                     locationListener, Looper.getMainLooper())
                 registered = true
             }
             if (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                locationManager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 10000, 20f,
+                locationManager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 15000, 0f,
                     locationListener, Looper.getMainLooper())
                 registered = true
             }
@@ -147,17 +149,25 @@ class RideAlertService : Service() {
     }
 
     private fun sendMeasuredLocation(location: Location) {
-        val ride = activeRideId ?: return
         val now = System.currentTimeMillis()
         if (!location.hasAccuracy() || location.accuracy > 100f ||
             location.time < now - 60000 || location.time > now + 5000 ||
             now - lastGpsSentAt < 4000) return
         lastGpsSentAt = now
-        val payload = JSONObject().put("latitude", location.latitude)
-            .put("longitude", location.longitude)
-            .put("heading", if (location.hasBearing()) location.bearing else 0f)
-            .put("accuracy", location.accuracy).put("timestamp", location.time)
-        worker.execute { request("POST", "/driver/bookings/rides/${android.net.Uri.encode(ride)}/location", payload) }
+        val ride = activeRideId
+        val heading = if (location.hasBearing()) location.bearing else 0f
+        val payload = if (ride == null) {
+            JSONObject().put("lat", location.latitude).put("lng", location.longitude)
+                .put("heading", heading)
+        } else {
+            JSONObject().put("latitude", location.latitude)
+                .put("longitude", location.longitude).put("heading", heading)
+                .put("accuracy", location.accuracy).put("timestamp", location.time)
+        }
+        worker.execute {
+            if (ride == null) request("POST", "/driver/location", payload)
+            else request("POST", "/driver/bookings/rides/${android.net.Uri.encode(ride)}/location", payload)
+        }
     }
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {

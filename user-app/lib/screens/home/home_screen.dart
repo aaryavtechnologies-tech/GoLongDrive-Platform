@@ -4,7 +4,9 @@ import '../../core/services/auth_service.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 
 import '../../core/theme/app_colors.dart';
@@ -30,6 +32,8 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen>
     with SingleTickerProviderStateMixin {
+  static bool _permissionPromptShown = false;
+  static const _settings = MethodChannel('golongdrive/app_settings');
   // State for the search card
   String _fromLocation = '';
   String _toLocation = '';
@@ -105,8 +109,76 @@ class _HomeScreenState extends State<HomeScreen>
       if (mounted) {
         UserScope.of(context, listen: false).fetchProfile();
         _fetchRecentBookings();
+        _showMissingPermissions();
       }
     });
+  }
+
+  Future<void> _showMissingPermissions() async {
+    if (_permissionPromptShown) return;
+    final location = await Geolocator.checkPermission();
+    final gpsEnabled = await Geolocator.isLocationServiceEnabled();
+    final notifications = await RidePush.instance.notificationsAllowed();
+    if (!mounted) return;
+    final needsLocation = location == LocationPermission.denied ||
+        location == LocationPermission.deniedForever;
+    if (!needsLocation && gpsEnabled && notifications != false) return;
+    _permissionPromptShown = true;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheet) => SafeArea(child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Text('Set up your ride app',
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 8),
+          const Text('These permissions help find your pickup and keep you updated about your ride.'),
+          if (needsLocation) ListTile(
+            title: const Text('Location'),
+            subtitle: const Text('Use your current position for pickup and nearby drivers.'),
+            trailing: TextButton(
+              onPressed: () async {
+                if (location == LocationPermission.deniedForever) {
+                  await Geolocator.openAppSettings();
+                } else {
+                  await Geolocator.requestPermission();
+                }
+              },
+              child: Text(location == LocationPermission.deniedForever
+                  ? 'Settings' : 'Allow'),
+            ),
+          ),
+          if (!gpsEnabled) ListTile(
+            title: const Text('Device location'),
+            subtitle: const Text('Turn on GPS to find your pickup accurately.'),
+            trailing: TextButton(
+              onPressed: Geolocator.openLocationSettings,
+              child: const Text('Settings'),
+            ),
+          ),
+          if (notifications == false) ListTile(
+            title: const Text('Notifications'),
+            subtitle: const Text('Receive driver arrival and ride status updates.'),
+            trailing: TextButton(
+              onPressed: () async {
+                final isAndroid = Theme.of(context).platform == TargetPlatform.android;
+                final allowed = await RidePush.instance.requestNotifications();
+                if (allowed == false) {
+                  if (isAndroid) {
+                    await _settings.invokeMethod<void>('notifications');
+                  } else {
+                    await Geolocator.openAppSettings();
+                  }
+                }
+              },
+              child: const Text('Allow'),
+            ),
+          ),
+          TextButton(onPressed: () => Navigator.pop(sheet), child: const Text('Done')),
+        ]),
+      )),
+    );
   }
 
   Future<void> _fetchRecentBookings() async {

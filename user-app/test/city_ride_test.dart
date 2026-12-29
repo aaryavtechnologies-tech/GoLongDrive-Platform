@@ -14,6 +14,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:project/core/services/city_ride_service.dart';
+import 'package:project/core/services/booking_service.dart';
+import 'package:project/core/services/socket_service.dart';
 import 'package:project/core/theme/app_theme.dart';
 import 'package:project/screens/city_ride/city_ride_entry.dart';
 import 'package:project/screens/city_ride/city_ride_screen.dart';
@@ -22,6 +24,20 @@ import 'package:project/core/data/ride_tracking_service.dart';
 import 'package:project/routes/app_routes.dart';
 
 void main() {
+  test('cancellation notification is emitted once when a listener marks it again', () async {
+    SharedPreferences.setMockInitialValues({});
+    const bookingId = 'CANCEL-LOOP-TEST';
+    var events = 0;
+    final subscription = UserSocketService.onRideCancelled.listen((event) {
+      if (event['bookingId'] != bookingId) return;
+      events++;
+      BookingService.markBookingCancelled(bookingId);
+    });
+    await BookingService.markBookingCancelled(bookingId);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(events, 1);
+    await subscription.cancel();
+  });
   test('live route trims passed road segments without moving the driver', () {
     const points = [LatLng(23, 72), LatLng(23, 72.001), LatLng(23, 72.002)];
     final early = LiveRouteProgress.project(points, const LatLng(23, 72.0003));

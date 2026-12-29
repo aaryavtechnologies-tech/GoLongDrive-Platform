@@ -22,7 +22,9 @@ class BookingService {
   static Future<void> markBookingCancelled(String bookingId) async {
     final id = bookingId.trim();
     if (id.isNotEmpty) {
-      _cancelledBookingIds.add(id);
+      // A socket cancellation can reach Home after the local cancellation.
+      // Re-emitting that event causes an unbounded listener loop and freezes UI.
+      if (!_cancelledBookingIds.add(id)) return;
       _localBookingCancelledCtrl.add(id);
       UserSocketService.notifyRideCancelled(id);
       try {

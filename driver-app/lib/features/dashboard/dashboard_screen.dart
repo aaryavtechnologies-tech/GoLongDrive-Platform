@@ -71,7 +71,9 @@ class _DashboardScreenState extends State<DashboardScreen>
       if (mounted) _onCityRideRequestsChanged();
     });
     ThemeService.instance.themeMode.addListener(_onThemeUpdated);
-    _fetchData();
+    _fetchData().then((_) {
+      if (mounted && _online) _showAlertPermissions();
+    });
   }
 
   void _onThemeUpdated() {
@@ -190,6 +192,14 @@ class _DashboardScreenState extends State<DashboardScreen>
             _online = d['onlineStatus'] == 'online';
           });
           _syncIdleLocationHeartbeat();
+          if (_online) {
+            // Recreate the native online service after an app process restart.
+            // Otherwise the server still says online while GPS has gone stale.
+            try {
+              await AuthService.syncNativeTokens();
+              await RideOverlayBridge.setOnline(true);
+            } catch (_) {}
+          }
         }
       } catch (e) {
         debugPrint('Dashboard Profile Error: $e');
@@ -255,6 +265,16 @@ class _DashboardScreenState extends State<DashboardScreen>
             await LocationDisclosureDialog.showProminentDisclosure(context);
         if (!agreed) return;
       }
+      var locationPermission = await Geolocator.checkPermission();
+      if (locationPermission == LocationPermission.denied) {
+        locationPermission = await Geolocator.requestPermission();
+      }
+      if (locationPermission == LocationPermission.denied ||
+          locationPermission == LocationPermission.deniedForever ||
+          !await Geolocator.isLocationServiceEnabled()) {
+        if (mounted) await _showAlertPermissions();
+        return;
+      }
     }
     final original = _online;
     setState(() => _online = val);
@@ -301,6 +321,8 @@ class _DashboardScreenState extends State<DashboardScreen>
           'Keep the online service visible and receive a notification if the popup is unavailable.'),
       'location': ('Location',
           'Allow location so nearby ride matching and pickup navigation work.'),
+      'gps': ('Device location',
+          'Turn on device location so passengers can find your car or auto.'),
       'battery': ('Battery settings',
           'Allow the driver service to keep running while the app is closed.'),
     };
@@ -319,8 +341,21 @@ class _DashboardScreenState extends State<DashboardScreen>
                   title: Text(entry.value.$1),
                   subtitle: Text(entry.value.$2),
                   trailing: TextButton(
-                    onPressed: () => RideOverlayBridge.openSetting(entry.key),
-                    child: const Text('Open settings'),
+                    onPressed: () async {
+                      if (entry.key == 'location') {
+                        final permission = await Geolocator.checkPermission();
+                        if (permission == LocationPermission.denied) {
+                          await Geolocator.requestPermission();
+                        } else {
+                          await Geolocator.openAppSettings();
+                        }
+                      } else if (entry.key == 'gps') {
+                        await Geolocator.openLocationSettings();
+                      } else {
+                        await RideOverlayBridge.openSetting(entry.key);
+                      }
+                    },
+                    child: const Text('Set up'),
                   ),
                 ),
             TextButton(
